@@ -508,6 +508,38 @@ describe("peekstack.providers.lsp", function()
     end)
   end)
 
+  it("waits for a client that is still initializing", function()
+    local client = {
+      id = 1,
+      initialized = nil,
+      request = function(_, _method, _params, handler)
+        handler(nil, {
+          uri = "file:///tmp/one.lua",
+          range = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 5 } },
+        })
+      end,
+    }
+    vim.lsp.get_clients = function(opts)
+      if opts._uninitialized or client.initialized then
+        return { client }
+      end
+      return {}
+    end
+
+    local received
+    lsp_provider.definition(make_ctx(), function(locations)
+      received = locations
+    end)
+    assert.is_nil(received)
+
+    client.initialized = true
+    vim.wait(500, function()
+      return received ~= nil
+    end)
+    assert.equals(1, #received)
+    assert.same({}, peekstack_notifications())
+  end)
+
   describe("prefetch", function()
     ---@param calls { count: integer }
     local function install_client(calls)

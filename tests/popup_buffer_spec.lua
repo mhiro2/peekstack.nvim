@@ -135,4 +135,178 @@ describe("peekstack.core.popup.buffer", function()
     assert.is_not.equals("nofile", vim.bo[prepared.bufnr].buftype)
     assert.is_nil(prepared.viewport)
   end)
+
+  describe("copying files that are not loaded", function()
+    ---@param bytes string
+    ---@param ext? string
+    ---@return string
+    local function make_raw_file(bytes, ext)
+      local path = vim.fn.tempname() .. (ext or ".lua")
+      local file = assert(io.open(path, "wb"))
+      file:write(bytes)
+      file:close()
+      temp_paths[#temp_paths + 1] = path
+      return path
+    end
+
+    ---@param path string
+    ---@param line? integer
+    ---@return table
+    local function prepare_copy(path, line)
+      local prepared = assert(buffer.prepare(make_location(path, line or 0), { buffer_mode = "copy" }))
+      temp_bufnrs[#temp_bufnrs + 1] = prepared.bufnr
+      temp_bufnrs[#temp_bufnrs + 1] = prepared.source_bufnr
+      return prepared
+    end
+
+    it("reads the file without loading the source buffer", function()
+      local autocmd_fired = false
+      local group = vim.api.nvim_create_augroup("PeekstackTestBufRead", { clear = true })
+      vim.api.nvim_create_autocmd("BufReadPost", {
+        group = group,
+        callback = function()
+          autocmd_fired = true
+        end,
+      })
+
+      local path = make_file({ "local a = 1", "return a" })
+      local prepared = prepare_copy(path)
+      vim.api.nvim_del_augroup_by_id(group)
+
+      assert.is_false(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+      assert.is_false(autocmd_fired)
+      assert.equals("lua", vim.bo[prepared.bufnr].filetype)
+      assert.same({ "local a = 1", "return a" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("windows a large unloaded file like a loaded one", function()
+      local lines = {}
+      for i = 1, 600 do
+        lines[i] = "line" .. i
+      end
+      local prepared = prepare_copy(make_file(lines), 350)
+
+      assert.is_false(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+      assert.equals(100, prepared.line_offset)
+      assert.equals("line101", vim.api.nvim_buf_get_lines(prepared.bufnr, 0, 1, false)[1])
+      assert.same({ total = 600, skipped_before = 100, skipped_after = 0 }, prepared.viewport)
+    end)
+
+    it("drops a UTF-8 BOM and CRLF line endings", function()
+      local prepared = prepare_copy(make_raw_file("\239\187\191local a = 1\r\nreturn a\r\n"))
+
+      assert.is_false(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+      assert.same({ "local a = 1", "return a" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("keeps a lone CR when not every line ends in CRLF", function()
+      local prepared = prepare_copy(make_raw_file("a\r\nb\n"))
+
+      assert.same({ "a\r", "b" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("loads files that are not UTF-8 text so Neovim decodes them", function()
+      local prepared = prepare_copy(make_raw_file("latin1 \233\n"))
+
+      assert.is_true(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+    end)
+
+    it("loads files whose filetype only a buffer can detect", function()
+      local prepared = prepare_copy(make_raw_file("plain\n", ".peekstack-unknown"))
+
+      assert.is_true(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+    end)
+
+    it("loads files read by a BufReadCmd autocmd", function()
+      local group = vim.api.nvim_create_augroup("PeekstackTestReadCmd", { clear = true })
+      vim.api.nvim_create_autocmd("BufReadCmd", {
+        group = group,
+        pattern = "*.peekstack-cmd",
+        callback = function(args)
+          vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, { "from autocmd" })
+        end,
+      })
+
+      local prepared = prepare_copy(make_raw_file("on disk\n", ".peekstack-cmd"))
+      vim.api.nvim_del_augroup_by_id(group)
+
+      assert.same({ "from autocmd" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("loads files read by a BufReadCmd autocmd local to their buffer", function()
+      local path = make_raw_file("on disk\n")
+      local source = vim.fn.bufadd(path)
+      temp_bufnrs[#temp_bufnrs + 1] = source
+      vim.api.nvim_create_autocmd("BufReadCmd", {
+        buffer = source,
+        callback = function(args)
+          vim.api.nvim_buf_set_lines(args.buf, 0, -1, false, { "from autocmd" })
+        end,
+      })
+
+      local prepared = prepare_copy(path)
+
+      assert.same({ "from autocmd" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("loads files when 'fileencodings' or 'fileformats' decode differently", function()
+      local original_fencs, original_ffs = vim.o.fileencodings, vim.o.fileformats
+      local ok, err = pcall(function()
+        vim.o.fileencodings = "latin1"
+        assert.is_true(vim.api.nvim_buf_is_loaded(prepare_copy(make_file({ "a" })).source_bufnr))
+        vim.o.fileencodings = original_fencs
+        vim.o.fileformats = "unix,dos,mac"
+        assert.is_true(vim.api.nvim_buf_is_loaded(prepare_copy(make_file({ "a" })).source_bufnr))
+      end)
+      vim.o.fileencodings, vim.o.fileformats = original_fencs, original_ffs
+      assert(ok, err)
+    end)
+
+    it("keeps CRs when 'fileformats' has no dos", function()
+      local original_ffs = vim.o.fileformats
+      vim.o.fileformats = "unix"
+      local ok, prepared = pcall(prepare_copy, make_raw_file("a\r\nb\r\n"))
+      vim.o.fileformats = original_ffs
+      assert(ok, prepared)
+
+      assert.is_false(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+      assert.same({ "a\r", "b\r" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("copies unsaved text from a loaded source buffer", function()
+      local path = make_file({ "on disk" })
+      local source = vim.fn.bufadd(path)
+      vim.fn.bufload(source)
+      temp_bufnrs[#temp_bufnrs + 1] = source
+      vim.api.nvim_buf_set_lines(source, 0, -1, false, { "unsaved" })
+
+      local prepared = prepare_copy(path)
+
+      assert.same({ "unsaved" }, vim.api.nvim_buf_get_lines(prepared.bufnr, 0, -1, false))
+    end)
+
+    it("loads the source once the cursor rests in the popup", function()
+      require("peekstack.core.events").setup()
+      local stack = require("peekstack.core.stack")
+      local model = stack.push(make_location(make_file({ "local a = 1" }), 0), { buffer_mode = "copy" })
+      assert.is_false(vim.api.nvim_buf_is_loaded(model.source_bufnr))
+
+      vim.api.nvim_set_current_win(model.winid)
+      vim.api.nvim_exec_autocmds("CursorHold", {})
+
+      assert.is_true(vim.api.nvim_buf_is_loaded(model.source_bufnr))
+      temp_bufnrs[#temp_bufnrs + 1] = model.source_bufnr
+      stack.close(model.id)
+    end)
+
+    it("loads the source buffer on demand", function()
+      local prepared = prepare_copy(make_file({ "local a = 1" }))
+      assert.is_false(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+
+      buffer.ensure_loaded(prepared.source_bufnr)
+
+      assert.is_true(vim.api.nvim_buf_is_loaded(prepared.source_bufnr))
+      assert.same({ "local a = 1" }, vim.api.nvim_buf_get_lines(prepared.source_bufnr, 0, -1, false))
+    end)
+  end)
 end)

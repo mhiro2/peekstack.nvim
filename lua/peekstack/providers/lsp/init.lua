@@ -127,6 +127,20 @@ local function deliver(flight, locations, timed_out)
   end
 end
 
+---Whether a client attached to `bufnr` is still initializing, as when the
+---buffer has just been loaded and its servers started. `_uninitialized` is
+---the filter Neovim uses for this itself; without it the check finds none.
+---@param bufnr integer
+---@return boolean
+local function has_initializing_clients(bufnr)
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr, _uninitialized = true }) or {}) do
+    if not client.initialized then
+      return true
+    end
+  end
+  return false
+end
+
 ---Ask every attached client and collect their locations.
 ---The request finishes when all clients answered, `settle_ms` after the
 ---first non-empty answer, or after `timeout_ms`, whichever comes first.
@@ -134,12 +148,26 @@ end
 ---@param ctx PeekstackProviderContext
 ---@param spec PeekstackLspRequestSpec
 ---@param cb fun(locations: PeekstackLocation[])
----@param opts? { silent?: boolean }
+---@param opts? { silent?: boolean, waited?: boolean }
 local function request(ctx, spec, cb, opts)
   local silent = opts and opts.silent or false
   local bufnr = ctx.bufnr
   local clients = vim.lsp.get_clients({ bufnr = bufnr, method = spec.method })
   if not clients or vim.tbl_isempty(clients) then
+    -- Servers that are still starting do not answer yet; wait for them (up
+    -- to the timeout) rather than report that no client is attached.
+    if not silent and not (opts and opts.waited) and has_initializing_clients(bufnr) then
+      local deadline = vim.uv.now() + config.get().providers.lsp.timeout_ms
+      local function poll()
+        if has_initializing_clients(bufnr) and vim.uv.now() < deadline then
+          vim.defer_fn(poll, 20)
+          return
+        end
+        request(ctx, spec, cb, { waited = true })
+      end
+      vim.defer_fn(poll, 20)
+      return
+    end
     if not silent then
       notify.warn("No LSP clients attached")
     end

@@ -6,24 +6,35 @@ local treesitter = require("peekstack.util.treesitter")
 
 local M = {}
 
----Get treesitter context for a location if enabled
+---@class PeekstackTitleView
+---@field bufnr integer popup buffer showing the location
+---@field line_offset integer source lines skipped before the popup buffer
+
+---Get treesitter context for a location if enabled. The loaded source
+---buffer is parsed when there is one; otherwise the popup buffer that holds
+---a copy of the lines around the location.
 ---@param location PeekstackLocation
 ---@param ui_config table
+---@param view? PeekstackTitleView
 ---@return string
-local function get_treesitter_context(location, ui_config)
+local function get_treesitter_context(location, ui_config, view)
   local context_cfg = ui_config.title.context
   if not context_cfg or not context_cfg.enabled then
     return ""
   end
 
+  local line = location.range.start.line or 0
   local fname = fs.uri_to_fname(location.uri)
   local bufnr = vim.fn.bufnr(fname)
-  if not bufnr or bufnr == -1 or not vim.api.nvim_buf_is_valid(bufnr) then
-    return ""
+  if bufnr == -1 or not vim.api.nvim_buf_is_loaded(bufnr) then
+    if not view or not vim.api.nvim_buf_is_valid(view.bufnr) then
+      return ""
+    end
+    bufnr = view.bufnr
+    line = line - view.line_offset
   end
 
-  local ctx =
-    treesitter.context_at(bufnr, location.range.start.line or 0, location.range.start.character or 0, context_cfg)
+  local ctx = treesitter.context_at(bufnr, line, location.range.start.character or 0, context_cfg)
 
   if not ctx or ctx == "" then
     return ""
@@ -100,8 +111,9 @@ end
 
 ---Build the title string for a popup window
 ---@param location PeekstackLocation
+---@param view? PeekstackTitleView
 ---@return PeekstackTitleChunk[]?
-function M.build_title(location)
+function M.build_title(location, view)
   local ui = config.get().ui
   if not ui.title.enabled then
     return nil
@@ -130,7 +142,7 @@ function M.build_title(location)
     path = str.truncate_middle(path, path_max_width)
   end
   local line = (location.range.start.line or 0) + 1
-  local context = get_treesitter_context(location, ui)
+  local context = get_treesitter_context(location, ui, view)
 
   local kind = ""
   local kind_hl = nil
@@ -271,9 +283,10 @@ end
 ---@param bufnr integer
 ---@param location PeekstackLocation
 ---@param opts? { buffer_mode?: "copy"|"source" }
+---@param line_offset? integer source lines skipped before the popup buffer
 ---@return integer winid
 ---@return PeekstackRenderWinOpts win_opts
-function M.open(bufnr, location, opts)
+function M.open(bufnr, location, opts, line_offset)
   local layout_opts = layout.compute(1)
   ---@type PeekstackRenderWinOpts
   local win_opts = {
@@ -288,7 +301,7 @@ function M.open(bufnr, location, opts)
     zindex = layout_opts.zindex,
   }
 
-  local title = M.build_title(location)
+  local title = M.build_title(location, { bufnr = bufnr, line_offset = line_offset or 0 })
   if title then
     win_opts.title = title
     win_opts.title_pos = "center"

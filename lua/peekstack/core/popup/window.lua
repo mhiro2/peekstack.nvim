@@ -50,7 +50,7 @@ end
 ---@param line_offset integer
 ---@return { winid: integer, win_opts: PeekstackRenderWinOpts, title: string?, title_chunks: PeekstackTitleChunk[]? }?
 function M.open(bufnr, location, opts, line_offset)
-  local ok_win, winid, win_opts = pcall(render.open, bufnr, location, opts)
+  local ok_win, winid, win_opts = pcall(render.open, bufnr, location, opts, line_offset)
   if not ok_win or not winid then
     notify.warn("Failed to open popup window")
     return nil

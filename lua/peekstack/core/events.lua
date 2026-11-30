@@ -116,6 +116,22 @@ function M.setup()
     end,
   })
 
+  -- A copy popup of a file that was not open leaves its source unloaded.
+  -- Load it once the cursor rests in the popup, so language servers attach
+  -- (and publish diagnostics) before a peek is made from it.
+  vim.api.nvim_create_autocmd("CursorHold", {
+    group = group,
+    callback = function()
+      local winid = vim.api.nvim_get_current_win()
+      if vim.w[winid].peekstack_popup_id ~= nil then
+        local _, popup = stack.find_by_winid(winid)
+        if popup then
+          require("peekstack.core.popup.buffer").ensure_loaded(popup.source_bufnr)
+        end
+      end
+    end,
+  })
+
   local current_winid = vim.api.nvim_get_current_win()
   if vim.w[current_winid].peekstack_popup_id ~= nil then
     keymaps.activate_source_popup(current_winid)

@@ -38,6 +38,28 @@ describe("async request origin", function()
     vim.cmd("silent! only")
   end)
 
+  it("loads the source of a copy popup before a provider runs from it", function()
+    local tmpfile = vim.fn.tempname() .. ".lua"
+    vim.fn.writefile({ "local a = 1" }, tmpfile)
+    local model = stack.push({
+      uri = vim.uri_from_fname(tmpfile),
+      range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
+      provider = "test",
+    }, { buffer_mode = "copy" })
+    assert.is_false(vim.api.nvim_buf_is_loaded(model.source_bufnr))
+
+    local loaded_in_provider
+    peekstack.register_provider("test.source_loaded", function(ctx, cb)
+      loaded_in_provider = vim.api.nvim_buf_is_loaded(ctx.bufnr)
+      cb({})
+    end)
+    vim.api.nvim_set_current_win(model.winid)
+    peekstack.peek("test.source_loaded", {})
+
+    assert.is_true(loaded_in_provider)
+    vim.fn.delete(tmpfile)
+  end)
+
   it("pushes provider results onto the stack of the requesting window", function()
     local resolve
     peekstack.register_provider("test.async_origin", function(_ctx, cb)
