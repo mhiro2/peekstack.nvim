@@ -1,6 +1,7 @@
 local peekstack = require("peekstack")
 local context = require("peekstack.core.context")
 local stack = require("peekstack.core.stack")
+local location = require("peekstack.core.location")
 local lsp_provider = require("peekstack.providers.lsp")
 
 -- "target" starts at byte 10 / UTF-16 4 / UTF-32 4.
@@ -135,7 +136,7 @@ describe("lsp offset encoding", function()
     end
   end)
 
-  it("reads unloaded files from disk to convert columns", function()
+  it("defers the conversion of unloaded files until a location is resolved", function()
     local other = tmpdir .. "/other.txt"
     vim.fn.writefile({ "x", EMOJI_LINE }, other)
     local other_uri = vim.uri_from_fname(other)
@@ -150,36 +151,59 @@ describe("lsp offset encoding", function()
     local locations = collect(lsp_provider.definition, ctx_at(2, 0))
 
     assert.equals(1, #locations)
-    assert.equals(5, locations[1].range.start.character)
+    assert.equals(3, locations[1].range.start.character)
+    assert.equals("utf-16", locations[1].encoding)
+
+    local resolved = location.resolve(locations[1])
+    assert.equals(5, resolved.range.start.character)
+    assert.equals(11, resolved.range["end"].character)
+    assert.is_nil(resolved.encoding)
     assert.equals(-1, vim.fn.bufnr(other))
   end)
 
-  it("ignores a UTF-8 BOM and CRLF line endings in unloaded files", function()
-    local other = tmpdir .. "/bom.txt"
-    local file = assert(io.open(other, "wb"))
-    file:write("\239\187\191" .. CJK_LINE .. "\r\n" .. EMOJI_LINE .. "\r\n")
-    file:close()
+  it("opens an unloaded file's popup on the byte column", function()
+    local other = tmpdir .. "/other.txt"
+    vim.fn.writefile({ "x", EMOJI_LINE }, other)
     local other_uri = vim.uri_from_fname(other)
     vim.lsp.get_clients = function()
       return {
         make_client("utf-16", function()
-          return {
-            uri = other_uri,
-            range = {
-              start = { line = 0, character = 4 },
-              -- Past the end of the line: clamps to the line length, not into the CR.
-              ["end"] = { line = 1, character = 99 },
-            },
-          }
+          return lsp_location(1, 3, other_uri)
+        end),
+      }
+    end
+
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    peekstack.peek.definition({ buffer_mode = "copy" })
+
+    local popups = stack.list()
+    assert.equals(1, #popups)
+    assert.same({ line = 1, character = 5 }, popups[1].location.range.start)
+    assert.is_nil(popups[1].location.encoding)
+    assert.same({ 2, 5 }, vim.api.nvim_win_get_cursor(popups[1].winid))
+  end)
+
+  it("resolves against a buffer loaded after the results arrived", function()
+    local other = tmpdir .. "/other.txt"
+    vim.fn.writefile({ "x", CJK_LINE }, other)
+    local other_uri = vim.uri_from_fname(other)
+    vim.lsp.get_clients = function()
+      return {
+        make_client("utf-16", function()
+          return lsp_location(1, 3, other_uri)
         end),
       }
     end
 
     local locations = collect(lsp_provider.definition, ctx_at(2, 0))
+    assert.equals("utf-16", locations[1].encoding)
 
-    assert.equals(1, #locations)
-    assert.same({ line = 0, character = 10 }, locations[1].range.start)
-    assert.same({ line = 1, character = #EMOJI_LINE }, locations[1].range["end"])
+    -- The buffer now has unsaved text that differs from the file on disk.
+    local bufnr = vim.fn.bufadd(other)
+    vim.fn.bufload(bufnr)
+    vim.api.nvim_buf_set_lines(bufnr, 1, 2, false, { EMOJI_LINE })
+
+    assert.equals(5, location.resolve(locations[1]).range.start.character)
   end)
 
   it("uses unsaved text of a loaded buffer reached through a symlinked path", function()

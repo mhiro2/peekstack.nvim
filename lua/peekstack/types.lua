@@ -11,6 +11,7 @@
 ---@field text? string
 ---@field kind? integer
 ---@field provider string
+---@field encoding? string LSP offset encoding of `range` until `location.resolve()` converts it to bytes
 
 ---@class PeekstackDiagnosticExtmarks
 ---@field bufnr integer

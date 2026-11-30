@@ -90,4 +90,20 @@ describe("peekstack.util.picker", function()
       { "sample.lua", "FileHl" },
     }, chunks)
   end)
+
+  it("gives external pickers byte columns for results still in LSP columns", function()
+    local path = vim.fn.tempname() .. ".txt"
+    vim.fn.writefile({ "éfoo" }, path)
+    local loc = {
+      uri = vim.uri_from_fname(path),
+      range = { start = { line = 0, character = 1 }, ["end"] = { line = 0, character = 1 } },
+      encoding = "utf-16",
+    }
+
+    local items = picker_util.build_external_items({ loc }, 0)
+
+    assert.equals(3, items[1].col)
+    assert.is_nil(loc.encoding)
+    vim.fn.delete(path)
+  end)
 end)

@@ -102,6 +102,9 @@ end
 ---@param preview_lines integer
 ---@return PeekstackPickerExternalItem[]
 function M.build_external_items(locations, preview_lines)
+  -- External pickers preview each item at its column, so every item needs
+  -- byte columns up front.
+  location.resolve_all(locations)
   local opts = display_text_opts()
   local items = {}
   for _, loc in ipairs(locations) do

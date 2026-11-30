@@ -170,6 +170,7 @@ local function from_lsp_location(loc, provider)
     text = loc.text,
     kind = loc.kind,
     provider = provider,
+    encoding = loc.encoding,
   }
 end
 
@@ -225,56 +226,85 @@ function M.list_from_lsp(result, provider)
   return items
 end
 
----Find the loaded buffer for a URI, matching equivalent paths (symlinks,
+---Look up loaded buffers by URI, matching equivalent paths (symlinks,
 ---differently escaped URIs) so unsaved buffer text wins over the file on disk.
----@param uri string
----@return integer?
-local function loaded_buf_for_uri(uri)
-  local fname = fs.uri_to_fname(uri)
-  local real = fname and resolve_realpath(fname)
+---The buffer list is indexed once per lookup function, and real paths are
+---only resolved when a URI has no exact match, so a batch of results costs
+---one pass over the buffers instead of one per URI.
+---@return fun(uri: string): integer?
+local function loaded_buf_lookup()
+  ---@type table<string, integer|false>
+  local by_uri = {}
+  ---@type table<string, integer>?
+  local by_realpath = nil
+  ---@type table<string, string>
+  local realpaths = {}
+  local loaded = {}
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(bufnr) then
-      if vim.uri_from_bufnr(bufnr) == uri then
-        return bufnr
-      end
-      local name = vim.api.nvim_buf_get_name(bufnr)
-      if real and name ~= "" and resolve_realpath(name) == real then
-        return bufnr
+      loaded[#loaded + 1] = bufnr
+      local uri = vim.uri_from_bufnr(bufnr)
+      if by_uri[uri] == nil then
+        by_uri[uri] = bufnr
       end
     end
   end
-  return nil
+
+  return function(uri)
+    local found = by_uri[uri]
+    if found ~= nil then
+      return found or nil
+    end
+    if not by_realpath then
+      by_realpath = {}
+      for _, bufnr in ipairs(loaded) do
+        local name = vim.api.nvim_buf_get_name(bufnr)
+        if name ~= "" then
+          local real = resolve_realpath(name, realpaths)
+          if by_realpath[real] == nil then
+            by_realpath[real] = bufnr
+          end
+        end
+      end
+    end
+    local fname = fs.uri_to_fname(uri)
+    found = fname and by_realpath[resolve_realpath(fname, realpaths)] or false
+    by_uri[uri] = found
+    return found or nil
+  end
 end
 
----Return a reader for the 0-based lines of a document, preferring the loaded
----buffer (which the LSP server sees) over the file on disk.
----@param uri string
+---@param bufnr integer
 ---@return fun(row: integer): string?
-local function line_reader(uri)
-  local bufnr = loaded_buf_for_uri(uri)
-  if bufnr then
-    return function(row)
-      return vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1]
-    end
-  end
-
-  local lines
+local function buffer_line_reader(bufnr)
   return function(row)
-    if not lines then
-      lines = {}
-      local fname = fs.uri_to_fname(uri)
-      local file = fname and io.open(fname, "rb")
-      if file then
-        for line in file:lines() do
-          -- Match the buffer text Neovim would show: no CR from CRLF files.
-          lines[#lines + 1] = line:gsub("\r$", "")
-        end
-        file:close()
-        if lines[1] then
-          lines[1] = lines[1]:gsub("^\239\187\191", "")
-        end
+    return vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1]
+  end
+end
+
+---Read the 0-based lines up to `last_row` of a file on disk, as Neovim would
+---show them: without the CR of CRLF line endings and without a UTF-8 BOM.
+---@param uri string
+---@param last_row integer
+---@return fun(row: integer): string?
+local function file_line_reader(uri, last_row)
+  local lines = {}
+  local fname = fs.uri_to_fname(uri)
+  local file = fname and io.open(fname, "rb")
+  if file then
+    for line in file:lines() do
+      line = line:gsub("\r$", "")
+      if #lines == 0 then
+        line = line:gsub("^\239\187\191", "")
+      end
+      lines[#lines + 1] = line
+      if #lines > last_row then
+        break
       end
     end
+    file:close()
+  end
+  return function(row)
     return lines[row + 1]
   end
 end
@@ -316,8 +346,24 @@ function M.position_to_lsp(bufnr, pos, encoding)
   return { line = pos.line, character = vim.str_utfindex(line, encoding, pos.character, false) }
 end
 
+---@param loc PeekstackLocation
+---@param read_line fun(row: integer): string?
+---@param encoding string
+local function convert_range(loc, read_line, encoding)
+  local range = normalize_range(loc.range)
+  loc.range = {
+    start = position_to_byte(read_line, range.start, encoding),
+    ["end"] = position_to_byte(read_line, range["end"], encoding),
+  }
+end
+
 ---Convert location ranges reported in an LSP client's offset encoding into
 ---byte columns, the unit used for every internal location.
+---Locations in loaded buffers are converted right away. Converting the
+---others means reading their files, which for a large result set costs far
+---more than the request itself, so they keep their LSP columns and record
+---the encoding in `loc.encoding` until `resolve()` converts the one that is
+---opened. Until then their columns only differ on lines with non-ASCII text.
 ---@param locations PeekstackLocation[]
 ---@param encoding? string client offset encoding (defaults to "utf-16")
 function M.ranges_to_byte(locations, encoding)
@@ -325,20 +371,73 @@ function M.ranges_to_byte(locations, encoding)
   if encoding == "utf-8" then
     return
   end
-  ---@type table<string, fun(row: integer): string?>
+  local lookup = loaded_buf_lookup()
+  ---@type table<integer, fun(row: integer): string?>
   local readers = {}
   for _, loc in ipairs(locations) do
-    local reader = readers[loc.uri]
-    if not reader then
-      reader = line_reader(loc.uri)
-      readers[loc.uri] = reader
+    local bufnr = lookup(loc.uri)
+    if bufnr then
+      local reader = readers[bufnr]
+      if not reader then
+        reader = buffer_line_reader(bufnr)
+        readers[bufnr] = reader
+      end
+      convert_range(loc, reader, encoding)
+      loc.encoding = nil
+    else
+      loc.range = normalize_range(loc.range)
+      loc.encoding = encoding
     end
-    local range = normalize_range(loc.range)
-    loc.range = {
-      start = position_to_byte(reader, range.start, encoding),
-      ["end"] = position_to_byte(reader, range["end"], encoding),
-    }
   end
+end
+
+---Convert locations left in LSP columns by `ranges_to_byte()` into byte
+---columns, reading each unloaded file once and only as far as needed.
+---Locations already in bytes are left unchanged.
+---@param locations PeekstackLocation[]
+---@return PeekstackLocation[]
+function M.resolve_all(locations)
+  ---@type table<string, { locs: PeekstackLocation[], last_row: integer }>
+  local pending = {}
+  ---@type string[]
+  local uris = {}
+  for _, loc in ipairs(locations) do
+    if loc.encoding then
+      local entry = pending[loc.uri]
+      if not entry then
+        entry = { locs = {}, last_row = 0 }
+        pending[loc.uri] = entry
+        uris[#uris + 1] = loc.uri
+      end
+      local range = normalize_range(loc.range)
+      loc.range = range
+      entry.locs[#entry.locs + 1] = loc
+      entry.last_row = math.max(entry.last_row, range.start.line, range["end"].line)
+    end
+  end
+  if #uris == 0 then
+    return locations
+  end
+
+  local lookup = loaded_buf_lookup()
+  for _, uri in ipairs(uris) do
+    local entry = pending[uri]
+    local bufnr = lookup(uri)
+    local reader = bufnr and buffer_line_reader(bufnr) or file_line_reader(uri, entry.last_row)
+    for _, loc in ipairs(entry.locs) do
+      convert_range(loc, reader, loc.encoding)
+      loc.encoding = nil
+    end
+  end
+  return locations
+end
+
+---Convert a single location; see `resolve_all()`.
+---@param loc PeekstackLocation
+---@return PeekstackLocation
+function M.resolve(loc)
+  M.resolve_all({ loc })
+  return loc
 end
 
 ---@param diags table[]?

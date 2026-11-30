@@ -52,7 +52,7 @@ local function prepare_location(loc, opts)
 
   local normalized = location.normalize(loc, loc.provider)
   if normalized then
-    return normalized
+    return location.resolve(normalized)
   end
 
   notify.warn("Invalid location payload: expected uri/range")

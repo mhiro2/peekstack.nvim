@@ -363,4 +363,108 @@ describe("location", function()
       end
     end)
   end)
+
+  describe("ranges_to_byte", function()
+    local tmpdir
+
+    before_each(function()
+      tmpdir = vim.fn.tempname()
+      vim.fn.mkdir(tmpdir, "p")
+    end)
+
+    after_each(function()
+      vim.cmd("silent! %bwipeout!")
+      vim.fn.delete(tmpdir, "rf")
+    end)
+
+    ---@param path string
+    ---@param character integer
+    ---@return PeekstackLocation
+    local function at(path, character)
+      return {
+        uri = vim.uri_from_fname(path),
+        range = { start = { line = 0, character = character }, ["end"] = { line = 0, character = character } },
+        provider = "lsp.references",
+      }
+    end
+
+    it("lists the buffers once per batch and skips real paths for exact URI matches", function()
+      local uris = {}
+      for i = 1, 5 do
+        local path = tmpdir .. "/f" .. i .. ".txt"
+        vim.fn.writefile({ "é target" }, path)
+        local bufnr = vim.fn.bufadd(path)
+        vim.fn.bufload(bufnr)
+        -- The buffer's own URI: the temp directory may be behind a symlink.
+        uris[i] = vim.uri_from_bufnr(bufnr)
+      end
+      local locations = {}
+      for i = 1, 20 do
+        local loc = at(tmpdir .. "/unused", 2)
+        loc.uri = uris[(i % 5) + 1]
+        locations[i] = loc
+      end
+
+      local original_list_bufs = vim.api.nvim_list_bufs
+      local original_realpath = vim.uv.fs_realpath
+      local list_calls, realpath_calls = 0, 0
+      vim.api.nvim_list_bufs = function()
+        list_calls = list_calls + 1
+        return original_list_bufs()
+      end
+      vim.uv.fs_realpath = function(path)
+        realpath_calls = realpath_calls + 1
+        return original_realpath(path)
+      end
+      local ok, err = pcall(location.ranges_to_byte, locations, "utf-16")
+      vim.api.nvim_list_bufs = original_list_bufs
+      vim.uv.fs_realpath = original_realpath
+      assert(ok, err)
+
+      assert.equals(1, list_calls)
+      assert.equals(0, realpath_calls)
+      for _, loc in ipairs(locations) do
+        assert.equals(3, loc.range.start.character)
+        assert.is_nil(loc.encoding)
+      end
+    end)
+
+    it("leaves locations in unloaded files unread until they are resolved", function()
+      local path = tmpdir .. "/unloaded.txt"
+      vim.fn.writefile({ "é target" }, path)
+      local loc = at(path, 2)
+
+      location.ranges_to_byte({ loc }, "utf-16")
+
+      assert.equals(2, loc.range.start.character)
+      assert.equals("utf-16", loc.encoding)
+      assert.equals("utf-16", location.normalize(loc, loc.provider).encoding)
+
+      location.resolve(loc)
+      assert.equals(3, loc.range.start.character)
+      assert.is_nil(loc.encoding)
+    end)
+
+    it("resolves a batch reading each unloaded file once", function()
+      local path = tmpdir .. "/batch.txt"
+      vim.fn.writefile({ "é a", "é b", "plain" }, path)
+      local locations = { at(path, 2), at(path, 2), at(path, 2) }
+      locations[2].range = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 2 } }
+      location.ranges_to_byte(locations, "utf-16")
+
+      location.resolve_all(locations)
+
+      assert.equals(3, locations[1].range.start.character)
+      assert.same({ line = 1, character = 3 }, locations[2].range.start)
+      for _, loc in ipairs(locations) do
+        assert.is_nil(loc.encoding)
+      end
+    end)
+
+    it("returns locations already in bytes unchanged from resolve", function()
+      local loc = at(tmpdir .. "/missing.txt", 2)
+      assert.equals(loc, location.resolve(loc))
+      assert.equals(2, loc.range.start.character)
+    end)
+  end)
 end)
