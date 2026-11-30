@@ -14,8 +14,6 @@ M.stack_view_wins = {}
 M.popup_by_id = {}
 ---@type table<integer, PeekstackPopupLookupEntry>
 M.popup_by_winid = {}
----@type boolean
-M.suppress_win_events = false
 
 ---@param winid? integer
 ---@return integer
@@ -261,7 +259,6 @@ function M.reset()
   M.stack_view_wins = {}
   M.popup_by_id = {}
   M.popup_by_winid = {}
-  M.suppress_win_events = false
 end
 
 return M

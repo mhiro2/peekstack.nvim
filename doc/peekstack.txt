@@ -309,10 +309,10 @@ Commands are created by the first `setup()` call
 
 :PeekstackToggle                                    *:PeekstackToggle*
     Temporarily hide or show all popups in the current stack. When hidden,
-    popup windows are closed but the stack state is preserved. Toggling
-    again recreates the windows in their original layout. Pushing,
-    focusing or restoring a popup while hidden automatically restores
-    visibility.
+    popup windows stay open but are not displayed, so their contents,
+    cursor positions and the stack state are preserved. Toggling again
+    shows them in their original layout. Pushing, focusing or restoring a
+    popup while hidden automatically restores visibility.
 
 :PeekstackZoom                                      *:PeekstackZoom*
     Toggle zoom on the top popup. When zoomed, the popup fills the entire
