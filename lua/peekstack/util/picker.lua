@@ -79,6 +79,9 @@ local function display_text_opts()
   return {
     path_base = ui_path.base,
     max_width = max_width,
+    -- Shared by every item of one list, so each directory's repository is
+    -- looked up once rather than once per result.
+    repo_root_cache = {},
   }
 end
 

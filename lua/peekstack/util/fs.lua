@@ -51,13 +51,32 @@ vim.api.nvim_create_autocmd("DirChanged", {
   callback = reset_repo_root_cache,
 })
 
+local FNAME_CACHE_MAX = 4096
+
+---File names by URI. Decoding a URI is pure but not cheap, and result lists
+---repeat the same URIs many times. The table starts over when it fills up.
+---@type table<string, string>
+local fname_cache = {}
+local fname_cache_size = 0
+
 ---@param uri? string
 ---@return string?
 function M.uri_to_fname(uri)
   if not uri then
     return nil
   end
-  return vim.uri_to_fname(uri)
+  local fname = fname_cache[uri]
+  if fname then
+    return fname
+  end
+  fname = vim.uri_to_fname(uri)
+  if fname_cache_size >= FNAME_CACHE_MAX then
+    fname_cache = {}
+    fname_cache_size = 0
+  end
+  fname_cache[uri] = fname
+  fname_cache_size = fname_cache_size + 1
+  return fname
 end
 
 ---@param fname? string

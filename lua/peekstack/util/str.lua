@@ -45,6 +45,21 @@ local function repo_root_with_cache(start, cache)
   return resolved
 end
 
+---Strip `prefix` and the separator after it from the start of `path`.
+---@param path string
+---@param prefix string
+---@return string?
+local function strip_prefix(path, prefix)
+  if path:sub(1, #prefix) ~= prefix then
+    return nil
+  end
+  local rest = path:sub(#prefix + 1)
+  if rest:sub(1, 1) == "/" then
+    rest = rest:sub(2)
+  end
+  return rest
+end
+
 ---@param path? string
 ---@return string
 function M.shorten_path(path)
@@ -52,11 +67,7 @@ function M.shorten_path(path)
     return ""
   end
   ensure_cwd_cache(path)
-  local cwd = cached_cwd or ""
-  if path:find(cwd, 1, true) == 1 then
-    return path:gsub("^" .. vim.pesc(cwd) .. "/?", "")
-  end
-  return path
+  return strip_prefix(path, cached_cwd or "") or path
 end
 
 ---@param path? string
@@ -78,18 +89,30 @@ function M.relative_path(path, base, opts)
     else
       repo = fs.repo_root(start)
     end
-    if repo and path:find(repo, 1, true) == 1 then
-      return path:gsub("^" .. vim.pesc(repo) .. "/?", "")
+    local stripped = repo and strip_prefix(path, repo)
+    if stripped then
+      return stripped
     end
   end
   if base == "repo" or base == "cwd" then
     ensure_cwd_cache(path)
-    local cwd = cached_cwd or ""
-    if path:find(cwd, 1, true) == 1 then
-      return path:gsub("^" .. vim.pesc(cwd) .. "/?", "")
+    local stripped = strip_prefix(path, cached_cwd or "")
+    if stripped then
+      return stripped
     end
   end
   return path
+end
+
+---Display width of text. Printable ASCII is one cell per byte, which avoids
+---a call into Vimscript for the common case.
+---@param text string
+---@return integer
+function M.width(text)
+  if not text:find("[%c\128-\255]") then
+    return #text
+  end
+  return vim.fn.strdisplaywidth(text)
 end
 
 ---Return the longest prefix of text that fits in width display cells.
@@ -149,11 +172,11 @@ function M.truncate_middle(text, max_width)
   if max_width <= 0 then
     return ""
   end
-  if vim.fn.strdisplaywidth(text) <= max_width then
+  if M.width(text) <= max_width then
     return text
   end
   local ellipsis = "..."
-  local ellipsis_width = vim.fn.strdisplaywidth(ellipsis)
+  local ellipsis_width = #ellipsis
   if max_width <= ellipsis_width then
     return ellipsis:sub(1, max_width)
   end

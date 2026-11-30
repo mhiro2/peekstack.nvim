@@ -270,97 +270,59 @@ describe("location", function()
     end)
   end)
 
-  describe("is_same_position cache", function()
+  describe("is_same_position", function()
     ---@param path string
     ---@return PeekstackLocation
     local function location_for(path)
       return {
         uri = vim.uri_from_fname(path),
-        range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
+        range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 4 } },
       }
     end
 
-    after_each(function()
-      location._reset()
+    ---Count fs_realpath calls made by `fn`.
+    ---@param fn fun()
+    ---@return integer
+    local function count_realpath(fn)
+      local original = vim.uv.fs_realpath
+      local calls = 0
+      vim.uv.fs_realpath = function(path)
+        calls = calls + 1
+        return original(path)
+      end
+      local ok, err = pcall(fn)
+      vim.uv.fs_realpath = original
+      assert(ok, err)
+      return calls
+    end
+
+    it("rules out other positions without resolving paths", function()
+      local loc = location_for("/tmp/peekstack-same-a.lua")
+      local calls = count_realpath(function()
+        assert.is_false(location.is_same_position(loc, vim.uri_from_fname("/tmp/other.lua"), 3, 0))
+        assert.is_true(location.is_same_position(loc, loc.uri, 0, 2))
+      end)
+      assert.equals(0, calls)
     end)
 
-    it("clears cached realpath entries via _reset", function()
-      local original_fs_realpath = vim.uv.fs_realpath
-      local calls = 0
+    it("matches a path reached through a symlink, resolving each path once per cache", function()
+      local tmpdir = vim.fn.tempname()
+      vim.fn.mkdir(tmpdir, "p")
+      local target = tmpdir .. "/target.lua"
+      local link = tmpdir .. "/link.lua"
+      vim.fn.writefile({ "x" }, target)
+      assert(vim.uv.fs_symlink(target, link))
+      local loc = location_for(link)
+      local cache = {}
 
-      local ok, err = pcall(function()
-        vim.uv.fs_realpath = function(path)
-          calls = calls + 1
-          return path
+      local calls = count_realpath(function()
+        for _ = 1, 3 do
+          assert.is_true(location.is_same_position(loc, vim.uri_from_fname(target), 0, 0, { realpath_cache = cache }))
         end
-
-        local path = "/tmp/peekstack-location-reset.lua"
-        local loc = location_for(path)
-
-        assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        assert.equals(1, calls)
-
-        location._reset()
-
-        assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        assert.equals(2, calls)
       end)
 
-      vim.uv.fs_realpath = original_fs_realpath
-      if not ok then
-        error(err)
-      end
-    end)
-
-    it("evicts least recently used realpath entries when cache exceeds the limit", function()
-      local original_fs_realpath = vim.uv.fs_realpath
-      local calls = 0
-
-      local ok, err = pcall(function()
-        vim.uv.fs_realpath = function(path)
-          calls = calls + 1
-          return path
-        end
-
-        local limit = location._realpath_cache_limit()
-        ---@param idx integer
-        ---@return PeekstackLocation
-        local function nth(idx)
-          return location_for(string.format("/tmp/peekstack-location-lru-%d.lua", idx))
-        end
-        local oldest = nth(0)
-        local second_oldest = nth(1)
-
-        assert.is_true(location.is_same_position(oldest, oldest.uri, 0, 0))
-        assert.equals(1, calls)
-
-        -- Fill the cache up to its limit.
-        for idx = 1, limit - 1 do
-          local loc = nth(idx)
-          assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        end
-        assert.equals(limit, calls)
-
-        -- Using the oldest entry again makes it the most recently used one.
-        assert.is_true(location.is_same_position(oldest, oldest.uri, 0, 0))
-        assert.equals(limit, calls)
-
-        -- One more entry overflows the cache and evicts the least recently used.
-        local newest = nth(limit)
-        assert.is_true(location.is_same_position(newest, newest.uri, 0, 0))
-        assert.equals(limit + 1, calls)
-
-        assert.is_true(location.is_same_position(oldest, oldest.uri, 0, 0))
-        assert.equals(limit + 1, calls)
-        assert.is_true(location.is_same_position(second_oldest, second_oldest.uri, 0, 0))
-        assert.equals(limit + 2, calls)
-      end)
-
-      vim.uv.fs_realpath = original_fs_realpath
-      if not ok then
-        error(err)
-      end
+      assert.equals(2, calls)
+      vim.fn.delete(tmpdir, "rf")
     end)
   end)
 

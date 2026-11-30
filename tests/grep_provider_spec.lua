@@ -258,4 +258,20 @@ describe("peekstack.providers.grep", function()
       assert.equals(vim.uri_from_fname(dir_a .. "/same.lua"), items[1].uri)
     end)
   end)
+
+  it("does not stat paths that cannot be ambiguous", function()
+    local original_stat = vim.uv.fs_stat
+    local stats = 0
+    vim.uv.fs_stat = function(path)
+      stats = stats + 1
+      return original_stat(path)
+    end
+    local ok, items = pcall(grep._parse_output, "a.lua:1:2:x\nb.lua:3:4:y\n", "/tmp")
+    vim.uv.fs_stat = original_stat
+    assert(ok, items)
+
+    assert.equals(0, stats)
+    assert.equals(2, #items)
+    assert.equals(vim.uri_from_fname("/tmp/b.lua"), items[2].uri)
+  end)
 end)

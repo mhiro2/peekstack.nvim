@@ -255,12 +255,12 @@ function M.truncate_chunks(chunks, max_width)
     table.insert(texts, c[1] or "")
   end
   local text = table.concat(texts)
-  if vim.fn.strdisplaywidth(text) <= max_width then
+  if str.width(text) <= max_width then
     return chunks
   end
 
   local ellipsis = "..."
-  local ew = vim.fn.strdisplaywidth(ellipsis)
+  local ew = #ellipsis
   if max_width <= ew then
     return { { ellipsis:sub(1, max_width) } }
   end

@@ -3,120 +3,20 @@ local str = require("peekstack.util.str")
 
 local M = {}
 
-local REALPATH_CACHE_MAX = 512
-
----@type table<string, string>
-local realpath_cache = {}
----@type table<string, { prev: string?, next: string? }>
-local realpath_cache_nodes = {}
----@type string?
-local realpath_cache_head = nil
----@type string?
-local realpath_cache_tail = nil
-local realpath_cache_size = 0
-
----@param key string
-local function cache_detach(key)
-  local node = realpath_cache_nodes[key]
-  if not node then
-    return
-  end
-
-  local prev = node.prev
-  local next = node.next
-
-  if prev then
-    realpath_cache_nodes[prev].next = next
-  else
-    realpath_cache_head = next
-  end
-
-  if next then
-    realpath_cache_nodes[next].prev = prev
-  else
-    realpath_cache_tail = prev
-  end
-
-  node.prev = nil
-  node.next = nil
-end
-
----@param key string
-local function cache_append_tail(key)
-  if not realpath_cache_nodes[key] then
-    realpath_cache_nodes[key] = {}
-  end
-
-  local node = realpath_cache_nodes[key]
-  node.prev = realpath_cache_tail
-  node.next = nil
-
-  if realpath_cache_tail then
-    realpath_cache_nodes[realpath_cache_tail].next = key
-  else
-    realpath_cache_head = key
-  end
-  realpath_cache_tail = key
-end
-
----@param key string
----@param is_new boolean
-local function cache_touch(key, is_new)
-  if not is_new and realpath_cache_tail == key then
-    return
-  end
-
-  if not is_new then
-    cache_detach(key)
-  else
-    realpath_cache_size = realpath_cache_size + 1
-  end
-  cache_append_tail(key)
-end
-
-local function cache_evict_if_needed()
-  while realpath_cache_size > REALPATH_CACHE_MAX do
-    local evict_key = realpath_cache_head
-    if not evict_key then
-      break
-    end
-    cache_detach(evict_key)
-    realpath_cache_nodes[evict_key] = nil
-    realpath_cache[evict_key] = nil
-    realpath_cache_size = realpath_cache_size - 1
-  end
-end
-
-local function cache_clear()
-  realpath_cache = {}
-  realpath_cache_nodes = {}
-  realpath_cache_head = nil
-  realpath_cache_tail = nil
-  realpath_cache_size = 0
-end
-
+---Resolve symlinks in `fname`, memoized in `cache` when one is given for a
+---batch of lookups.
 ---@param fname string
 ---@param cache? table<string, string>
 ---@return string
 local function resolve_realpath(fname, cache)
-  if cache then
-    if cache[fname] then
-      return cache[fname]
-    end
-    local resolved = vim.uv.fs_realpath(fname) or fname
-    cache[fname] = resolved
+  local resolved = cache and cache[fname]
+  if resolved then
     return resolved
   end
-
-  if realpath_cache[fname] then
-    cache_touch(fname, false)
-    return realpath_cache[fname]
+  resolved = vim.uv.fs_realpath(fname) or fname
+  if cache then
+    cache[fname] = resolved
   end
-
-  local resolved = vim.uv.fs_realpath(fname) or fname
-  realpath_cache[fname] = resolved
-  cache_touch(fname, true)
-  cache_evict_if_needed()
   return resolved
 end
 
@@ -485,12 +385,12 @@ function M.display_text(location, preview_lines, opts)
   local suffix = text ~= "" and (" " .. text) or ""
   local suffix_text = string.format(":%d:%d%s", line, col, suffix)
   if opts.max_width and opts.max_width > 0 then
-    local suffix_width = vim.fn.strdisplaywidth(suffix_text)
+    local suffix_width = str.width(suffix_text)
     local available = math.max(opts.max_width - suffix_width, 0)
     path = str.truncate_middle(path, available)
   end
   local label = path .. suffix_text
-  if opts.max_width and opts.max_width > 0 and vim.fn.strdisplaywidth(label) > opts.max_width then
+  if opts.max_width and opts.max_width > 0 and str.width(label) > opts.max_width then
     label = str.truncate_middle(label, opts.max_width)
   end
   return label
@@ -506,25 +406,9 @@ function M.is_same_position(location, uri, line, character, opts)
   if not location or not location.uri or not location.range or not location.range.start then
     return false
   end
-  opts = opts or {}
-  local path_cache = opts.realpath_cache
-  local loc_uri = location.uri
-  local loc_fname = fs.uri_to_fname(loc_uri)
-  local cur_fname = fs.uri_to_fname(uri)
-  if loc_fname then
-    loc_fname = resolve_realpath(loc_fname, path_cache)
-  end
-  if cur_fname then
-    cur_fname = resolve_realpath(cur_fname, path_cache)
-  end
-  if loc_fname and cur_fname then
-    if loc_fname ~= cur_fname then
-      return false
-    end
-  elseif loc_uri ~= uri then
-    return false
-  end
 
+  -- Compare the position first: it rules out almost every location without
+  -- resolving any path.
   local range = location.range
   local start = range.start or { line = 0, character = 0 }
   local finish = range["end"] or start
@@ -542,17 +426,19 @@ function M.is_same_position(location, uri, line, character, opts)
   if pos.line == (finish.line or 0) and pos.character > (finish.character or 0) then
     return false
   end
-  return true
-end
 
----Reset internal caches (for testing).
-function M._reset()
-  cache_clear()
-end
-
----@return integer
-function M._realpath_cache_limit()
-  return REALPATH_CACHE_MAX
+  opts = opts or {}
+  local path_cache = opts.realpath_cache
+  local loc_uri = location.uri
+  if loc_uri == uri then
+    return true
+  end
+  local loc_fname = fs.uri_to_fname(loc_uri)
+  local cur_fname = fs.uri_to_fname(uri)
+  if loc_fname and cur_fname then
+    return resolve_realpath(loc_fname, path_cache) == resolve_realpath(cur_fname, path_cache)
+  end
+  return false
 end
 
 return M
