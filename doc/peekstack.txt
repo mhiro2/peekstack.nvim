@@ -114,6 +114,7 @@ With options:
         timeout_ms = 1500,
         settle_ms = 100,
         cache_ttl_ms = 30000,
+        prefetch = {},
       },
       diagnostics = { enable = true },
       file = { enable = true },
@@ -360,6 +361,17 @@ LSP:
     clears the cache; `0` disables it. A request made while the same one is
     in flight waits for it instead of asking again. The settle window never
     extends past the timeout.
+
+    `providers.lsp.prefetch` lists LSP providers to request in the
+    background on |CursorHold|, so a peek at the cursor opens from the
+    cache without waiting for the server. It is empty by default because
+    every pause of the cursor then sends a request; |'updatetime'| sets how
+    long the cursor has to rest first.
+>lua
+    providers = {
+      lsp = { prefetch = { "lsp.definition" } },
+    }
+<
 
 Diagnostics:
     diagnostics.under_cursor   diagnostics at the cursor line (message shown above the preview)

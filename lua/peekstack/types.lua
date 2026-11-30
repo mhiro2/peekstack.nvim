@@ -325,6 +325,7 @@
 ---@field timeout_ms integer
 ---@field settle_ms integer
 ---@field cache_ttl_ms integer
+---@field prefetch string[] LSP providers requested on CursorHold so a peek can open from the cache
 
 ---@class PeekstackConfigProviderMarks
 ---@field enable boolean

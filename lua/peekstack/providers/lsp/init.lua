@@ -261,22 +261,68 @@ local function positional(method, provider, params_modifier)
   return { method = method, provider = provider, positional = true, params_modifier = params_modifier }
 end
 
-M.definition = create_provider(positional("textDocument/definition", "lsp.definition"))
-M.implementation = create_provider(positional("textDocument/implementation", "lsp.implementation"))
-M.type_definition = create_provider(positional("textDocument/typeDefinition", "lsp.type_definition"))
-M.declaration = create_provider(positional("textDocument/declaration", "lsp.declaration"))
-M.references = create_provider(positional("textDocument/references", "lsp.references", function(params)
-  params.context = { includeDeclaration = false }
-end))
-M.symbols_document = create_provider({
-  method = "textDocument/documentSymbol",
-  provider = "lsp.symbols_document",
-  positional = false,
-  params_modifier = function(params)
-    params.position = nil
-  end,
-  result_mapper = document_symbol_result_mapper,
-})
+---@type table<string, PeekstackLspRequestSpec>
+local SPECS = {
+  definition = positional("textDocument/definition", "lsp.definition"),
+  implementation = positional("textDocument/implementation", "lsp.implementation"),
+  type_definition = positional("textDocument/typeDefinition", "lsp.type_definition"),
+  declaration = positional("textDocument/declaration", "lsp.declaration"),
+  references = positional("textDocument/references", "lsp.references", function(params)
+    params.context = { includeDeclaration = false }
+  end),
+  symbols_document = {
+    method = "textDocument/documentSymbol",
+    provider = "lsp.symbols_document",
+    positional = false,
+    params_modifier = function(params)
+      params.position = nil
+    end,
+    result_mapper = document_symbol_result_mapper,
+  },
+}
+
+---@type table<string, PeekstackLspRequestSpec>
+local specs_by_provider = {}
+for name, spec in pairs(SPECS) do
+  M[name] = create_provider(spec)
+  specs_by_provider[spec.provider] = spec
+end
+
+---Request the configured providers' results for the cursor position in the
+---background, so a peek at that position opens from the cache. Silent: a
+---buffer without clients is skipped without a warning.
+function M.prefetch()
+  local lsp_cfg = config.get().providers.lsp
+  if lsp_cfg.cache_ttl_ms <= 0 then
+    return
+  end
+  local ctx = require("peekstack.core.context").current()
+  if not ctx.bufnr or not vim.api.nvim_buf_is_loaded(ctx.bufnr) then
+    return
+  end
+  for _, provider in ipairs(lsp_cfg.prefetch) do
+    local spec = specs_by_provider[provider]
+    if spec then
+      request(ctx, spec, function() end, { silent = true })
+    end
+  end
+end
+
+---Install or remove the CursorHold hook that prefetches results, following
+---`providers.lsp.prefetch`.
+function M.setup()
+  local group = vim.api.nvim_create_augroup("PeekstackLspPrefetch", { clear = true })
+  local lsp_cfg = config.get().providers.lsp
+  if not lsp_cfg.enable or #lsp_cfg.prefetch == 0 then
+    return
+  end
+  vim.api.nvim_create_autocmd("CursorHold", {
+    group = group,
+    callback = function()
+      M.prefetch()
+    end,
+  })
+end
 
 ---Drop cached results and forget requests in flight (for testing).
 function M._reset()

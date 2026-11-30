@@ -1,6 +1,51 @@
+local notify = require("peekstack.util.notify")
 local shared = require("peekstack.config.validate.shared")
 
 local M = {}
+
+---LSP providers whose results can be fetched ahead of a peek.
+---@type string[]
+local PREFETCH_PROVIDERS = {
+  "lsp.definition",
+  "lsp.implementation",
+  "lsp.references",
+  "lsp.type_definition",
+  "lsp.declaration",
+  "lsp.symbols_document",
+}
+
+---@param path string
+---@param value any
+---@param default string[]
+---@return string[]
+local function validate_prefetch(path, value, default)
+  if type(value) ~= "table" or not vim.islist(value) then
+    notify.warn(string.format("%s must be a list of LSP provider names. Falling back to defaults", path))
+    return vim.deepcopy(default)
+  end
+  ---@type string[]
+  local valid = {}
+  ---@type string[]
+  local unknown = {}
+  for _, name in ipairs(value) do
+    if vim.list_contains(PREFETCH_PROVIDERS, name) then
+      valid[#valid + 1] = name
+    else
+      unknown[#unknown + 1] = tostring(name)
+    end
+  end
+  if #unknown > 0 then
+    notify.warn(
+      string.format(
+        "%s contains unknown providers: %s (known: %s). Ignoring them",
+        path,
+        table.concat(unknown, ", "),
+        table.concat(PREFETCH_PROVIDERS, ", ")
+      )
+    )
+  end
+  return valid
+end
 
 ---@type PeekstackConfigFieldRule[]
 local PROVIDER_ENABLE_RULES = {
@@ -13,6 +58,7 @@ local LSP_RULES = {
   { key = "timeout_ms", validate = shared.field_integer_range({ min = 1, max = 600000 }) },
   { key = "settle_ms", validate = shared.field_integer_range({ min = 0, max = 600000 }) },
   { key = "cache_ttl_ms", validate = shared.field_integer_range({ min = 0, max = 3600000 }) },
+  { key = "prefetch", validate = validate_prefetch },
 }
 
 ---@type PeekstackConfigFieldRule[]

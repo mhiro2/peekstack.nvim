@@ -259,6 +259,7 @@ Configure via `require("peekstack").setup({ ... })`.
       timeout_ms = 1500, -- give up on clients that have not answered by then
       settle_ms = 100, -- once a client answered, wait this long for the others (0 waits for all)
       cache_ttl_ms = 30000, -- reuse results until text changes or this expires (0 disables)
+      prefetch = {}, -- e.g. { "lsp.definition" }: request on CursorHold so peeks open instantly
     },
     diagnostics = { enable = true },
     file = { enable = true },

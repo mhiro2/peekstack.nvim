@@ -108,6 +108,7 @@ function M.run(opts)
   local cfg = config.get()
   register_picker_backends(cfg)
   register_provider_backends(cfg)
+  require("peekstack.providers.lsp").setup()
   persist_auto.setup()
 end
 

@@ -507,4 +507,80 @@ describe("peekstack.providers.lsp", function()
       assert.equals(2, calls.count)
     end)
   end)
+
+  describe("prefetch", function()
+    ---@param calls { count: integer }
+    local function install_client(calls)
+      vim.lsp.get_clients = function()
+        return {
+          {
+            id = 1,
+            request = function(_, _method, _params, handler, _bufnr)
+              calls.count = calls.count + 1
+              handler(nil, {
+                uri = "file:///tmp/one.lua",
+                range = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 5 } },
+              })
+            end,
+          },
+        }
+      end
+    end
+
+    it("fills the cache so a peek at the same position does not ask again", function()
+      config.setup({ providers = { lsp = { prefetch = { "lsp.definition" } } } })
+      local calls = { count = 0 }
+      install_client(calls)
+
+      lsp_provider.prefetch()
+      assert.equals(1, calls.count)
+
+      local received
+      lsp_provider.definition(require("peekstack.core.context").current(), function(locations)
+        received = locations
+      end)
+      assert.equals(1, calls.count)
+      assert.equals("file:///tmp/one.lua", received[1].uri)
+    end)
+
+    it("stays silent in a buffer without clients", function()
+      config.setup({ providers = { lsp = { prefetch = { "lsp.definition" } } } })
+      vim.lsp.get_clients = function()
+        return {}
+      end
+
+      lsp_provider.prefetch()
+
+      assert.same({}, peekstack_notifications())
+    end)
+
+    it("does nothing when the cache is disabled", function()
+      config.setup({ providers = { lsp = { prefetch = { "lsp.definition" }, cache_ttl_ms = 0 } } })
+      local calls = { count = 0 }
+      install_client(calls)
+
+      lsp_provider.prefetch()
+
+      assert.equals(0, calls.count)
+    end)
+
+    it("prefetches on CursorHold only when providers are configured", function()
+      local function hooks()
+        return vim.api.nvim_get_autocmds({ group = "PeekstackLspPrefetch", event = "CursorHold" })
+      end
+
+      config.setup({ providers = { lsp = { prefetch = { "lsp.definition" } } } })
+      lsp_provider.setup()
+      assert.equals(1, #hooks())
+
+      local calls = { count = 0 }
+      install_client(calls)
+      vim.api.nvim_exec_autocmds("CursorHold", {})
+      assert.equals(1, calls.count)
+
+      config.setup({})
+      lsp_provider.setup()
+      assert.equals(0, #hooks())
+    end)
+  end)
 end)

@@ -776,6 +776,18 @@ describe("config", function()
       assert.equals(config.defaults.providers.lsp.cache_ttl_ms, cfg.providers.lsp.cache_ttl_ms)
     end)
 
+    it("keeps only known providers in lsp.prefetch", function()
+      local cfg = config.setup({
+        providers = { lsp = { prefetch = { "lsp.definition", "grep.search" } } },
+      })
+      assert.is_true(has_message("providers.lsp.prefetch contains unknown providers: grep.search"))
+      assert.same({ "lsp.definition" }, cfg.providers.lsp.prefetch)
+
+      cfg = config.setup({ providers = { lsp = { prefetch = "lsp.definition" } } })
+      assert.is_true(has_message("providers.lsp.prefetch must be a list"))
+      assert.same({}, cfg.providers.lsp.prefetch)
+    end)
+
     it("falls back on invalid persist.enabled", function()
       local cfg = config.setup({
         persist = {

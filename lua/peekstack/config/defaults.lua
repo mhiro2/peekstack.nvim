@@ -94,6 +94,7 @@ return {
       timeout_ms = 1500,
       settle_ms = 100,
       cache_ttl_ms = 30000,
+      prefetch = {},
     },
     diagnostics = { enable = true },
     file = { enable = true },
