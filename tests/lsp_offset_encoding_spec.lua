@@ -68,6 +68,7 @@ describe("lsp offset encoding", function()
   before_each(function()
     original_get_clients = vim.lsp.get_clients
     stack._reset()
+    lsp_provider._reset()
     peekstack.setup({})
     tmpdir = vim.fn.tempname()
     vim.fn.mkdir(tmpdir, "p")

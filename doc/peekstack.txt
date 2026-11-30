@@ -109,7 +109,12 @@ With options:
       },
     },
     providers = {
-      lsp = { enable = true },
+      lsp = {
+        enable = true,
+        timeout_ms = 1500,
+        settle_ms = 100,
+        cache_ttl_ms = 30000,
+      },
       diagnostics = { enable = true },
       file = { enable = true },
       marks = {
@@ -341,6 +346,20 @@ LSP:
     lsp.type_definition
     lsp.declaration
     lsp.symbols_document
+
+    Every attached client that supports the request is asked.
+    `providers.lsp.timeout_ms` is the longest wait; clients that have not
+    answered by then are skipped with a warning. Once one client returned
+    locations, the others get `providers.lsp.settle_ms` more before the
+    results open; `0` waits for every client up to the timeout.
+
+    Complete results without errors are cached for
+    `providers.lsp.cache_ttl_ms`, keyed by buffer, cursor position and
+    clients, so peeking the same symbol again opens at once. Any text
+    change, write, file reload or rename, focus gain or LSP attach/detach
+    clears the cache; `0` disables it. A request made while the same one is
+    in flight waits for it instead of asking again. The settle window never
+    extends past the timeout.
 
 Diagnostics:
     diagnostics.under_cursor   diagnostics at the cursor line (message shown above the preview)

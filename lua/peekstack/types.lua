@@ -320,13 +320,19 @@
 ---@class PeekstackConfigProviderEntry
 ---@field enable boolean
 
+---@class PeekstackConfigProviderLsp
+---@field enable boolean
+---@field timeout_ms integer
+---@field settle_ms integer
+---@field cache_ttl_ms integer
+
 ---@class PeekstackConfigProviderMarks
 ---@field enable boolean
 ---@field include string
 ---@field include_special boolean
 
 ---@class PeekstackConfigProviders
----@field lsp PeekstackConfigProviderEntry
+---@field lsp PeekstackConfigProviderLsp
 ---@field diagnostics PeekstackConfigProviderEntry
 ---@field file PeekstackConfigProviderEntry
 ---@field marks PeekstackConfigProviderMarks
