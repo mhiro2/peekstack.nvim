@@ -233,4 +233,36 @@ describe("peekstack.ui.render", function()
       assert.same({ { "日", "Path" }, { "..." }, { "名", "Path" } }, narrow)
     end)
   end)
+
+  it("takes the treesitter context from the popup copy of an unloaded file", function()
+    config.setup({ ui = { title = { context = { enabled = true } } } })
+    local lines = {}
+    for i = 1, 600 do
+      lines[i] = "line" .. i
+    end
+    local tmpfile = vim.fn.tempname() .. ".lua"
+    vim.fn.writefile(lines, tmpfile)
+
+    -- Parsers may be missing from the test runtime; record what is parsed.
+    local treesitter = require("peekstack.util.treesitter")
+    local original_context_at = treesitter.context_at
+    local parsed
+    treesitter.context_at = function(bufnr, line)
+      parsed = { text = vim.api.nvim_buf_get_lines(bufnr, line, line + 1, false)[1] }
+      return "outer_fn"
+    end
+    local ok, model = pcall(popup.create, {
+      uri = vim.uri_from_fname(tmpfile),
+      range = { start = { line = 399, character = 0 }, ["end"] = { line = 399, character = 0 } },
+      provider = "lsp.definition",
+    }, { buffer_mode = "copy" })
+    treesitter.context_at = original_context_at
+    assert(ok, model)
+
+    assert.is_false(vim.api.nvim_buf_is_loaded(model.source_bufnr))
+    assert.same({ text = "line400" }, parsed)
+    assert.is_truthy(model.title:find("outer_fn", 1, true))
+    popup.close(model)
+    vim.fn.delete(tmpfile)
+  end)
 end)

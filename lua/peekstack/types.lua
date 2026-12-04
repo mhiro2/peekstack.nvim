@@ -11,6 +11,7 @@
 ---@field text? string
 ---@field kind? integer
 ---@field provider string
+---@field encoding? string LSP offset encoding of `range` until `location.resolve()` converts it to bytes
 
 ---@class PeekstackDiagnosticExtmarks
 ---@field bufnr integer
@@ -319,13 +320,20 @@
 ---@class PeekstackConfigProviderEntry
 ---@field enable boolean
 
+---@class PeekstackConfigProviderLsp
+---@field enable boolean
+---@field timeout_ms integer
+---@field settle_ms integer
+---@field cache_ttl_ms integer
+---@field prefetch string[] LSP providers requested on CursorHold so a peek can open from the cache
+
 ---@class PeekstackConfigProviderMarks
 ---@field enable boolean
 ---@field include string
 ---@field include_special boolean
 
 ---@class PeekstackConfigProviders
----@field lsp PeekstackConfigProviderEntry
+---@field lsp PeekstackConfigProviderLsp
 ---@field diagnostics PeekstackConfigProviderEntry
 ---@field file PeekstackConfigProviderEntry
 ---@field marks PeekstackConfigProviderMarks

@@ -270,97 +270,163 @@ describe("location", function()
     end)
   end)
 
-  describe("is_same_position cache", function()
+  describe("is_same_position", function()
     ---@param path string
     ---@return PeekstackLocation
     local function location_for(path)
       return {
         uri = vim.uri_from_fname(path),
-        range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
+        range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 4 } },
       }
     end
 
+    ---Count fs_realpath calls made by `fn`.
+    ---@param fn fun()
+    ---@return integer
+    local function count_realpath(fn)
+      local original = vim.uv.fs_realpath
+      local calls = 0
+      vim.uv.fs_realpath = function(path)
+        calls = calls + 1
+        return original(path)
+      end
+      local ok, err = pcall(fn)
+      vim.uv.fs_realpath = original
+      assert(ok, err)
+      return calls
+    end
+
+    it("rules out other positions without resolving paths", function()
+      local loc = location_for("/tmp/peekstack-same-a.lua")
+      local calls = count_realpath(function()
+        assert.is_false(location.is_same_position(loc, vim.uri_from_fname("/tmp/other.lua"), 3, 0))
+        assert.is_true(location.is_same_position(loc, loc.uri, 0, 2))
+      end)
+      assert.equals(0, calls)
+    end)
+
+    it("matches a path reached through a symlink, resolving each path once per cache", function()
+      local tmpdir = vim.fn.tempname()
+      vim.fn.mkdir(tmpdir, "p")
+      local target = tmpdir .. "/target.lua"
+      local link = tmpdir .. "/link.lua"
+      vim.fn.writefile({ "x" }, target)
+      assert(vim.uv.fs_symlink(target, link))
+      local loc = location_for(link)
+      local cache = {}
+
+      local calls = count_realpath(function()
+        for _ = 1, 3 do
+          assert.is_true(location.is_same_position(loc, vim.uri_from_fname(target), 0, 0, { realpath_cache = cache }))
+        end
+      end)
+
+      assert.equals(2, calls)
+      vim.fn.delete(tmpdir, "rf")
+    end)
+  end)
+
+  describe("ranges_to_byte", function()
+    local tmpdir
+
+    before_each(function()
+      tmpdir = vim.fn.tempname()
+      vim.fn.mkdir(tmpdir, "p")
+    end)
+
     after_each(function()
-      location._reset()
+      vim.cmd("silent! %bwipeout!")
+      vim.fn.delete(tmpdir, "rf")
     end)
 
-    it("clears cached realpath entries via _reset", function()
-      local original_fs_realpath = vim.uv.fs_realpath
-      local calls = 0
+    ---@param path string
+    ---@param character integer
+    ---@return PeekstackLocation
+    local function at(path, character)
+      return {
+        uri = vim.uri_from_fname(path),
+        range = { start = { line = 0, character = character }, ["end"] = { line = 0, character = character } },
+        provider = "lsp.references",
+      }
+    end
 
-      local ok, err = pcall(function()
-        vim.uv.fs_realpath = function(path)
-          calls = calls + 1
-          return path
-        end
+    it("lists the buffers once per batch and skips real paths for exact URI matches", function()
+      local uris = {}
+      for i = 1, 5 do
+        local path = tmpdir .. "/f" .. i .. ".txt"
+        vim.fn.writefile({ "é target" }, path)
+        local bufnr = vim.fn.bufadd(path)
+        vim.fn.bufload(bufnr)
+        -- The buffer's own URI: the temp directory may be behind a symlink.
+        uris[i] = vim.uri_from_bufnr(bufnr)
+      end
+      local locations = {}
+      for i = 1, 20 do
+        local loc = at(tmpdir .. "/unused", 2)
+        loc.uri = uris[(i % 5) + 1]
+        locations[i] = loc
+      end
 
-        local path = "/tmp/peekstack-location-reset.lua"
-        local loc = location_for(path)
+      local original_list_bufs = vim.api.nvim_list_bufs
+      local original_realpath = vim.uv.fs_realpath
+      local list_calls, realpath_calls = 0, 0
+      vim.api.nvim_list_bufs = function()
+        list_calls = list_calls + 1
+        return original_list_bufs()
+      end
+      vim.uv.fs_realpath = function(path)
+        realpath_calls = realpath_calls + 1
+        return original_realpath(path)
+      end
+      local ok, err = pcall(location.ranges_to_byte, locations, "utf-16")
+      vim.api.nvim_list_bufs = original_list_bufs
+      vim.uv.fs_realpath = original_realpath
+      assert(ok, err)
 
-        assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        assert.equals(1, calls)
-
-        location._reset()
-
-        assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        assert.equals(2, calls)
-      end)
-
-      vim.uv.fs_realpath = original_fs_realpath
-      if not ok then
-        error(err)
+      assert.equals(1, list_calls)
+      assert.equals(0, realpath_calls)
+      for _, loc in ipairs(locations) do
+        assert.equals(3, loc.range.start.character)
+        assert.is_nil(loc.encoding)
       end
     end)
 
-    it("evicts least recently used realpath entries when cache exceeds the limit", function()
-      local original_fs_realpath = vim.uv.fs_realpath
-      local calls = 0
+    it("leaves locations in unloaded files unread until they are resolved", function()
+      local path = tmpdir .. "/unloaded.txt"
+      vim.fn.writefile({ "é target" }, path)
+      local loc = at(path, 2)
 
-      local ok, err = pcall(function()
-        vim.uv.fs_realpath = function(path)
-          calls = calls + 1
-          return path
-        end
+      location.ranges_to_byte({ loc }, "utf-16")
 
-        local limit = location._realpath_cache_limit()
-        ---@param idx integer
-        ---@return PeekstackLocation
-        local function nth(idx)
-          return location_for(string.format("/tmp/peekstack-location-lru-%d.lua", idx))
-        end
-        local oldest = nth(0)
-        local second_oldest = nth(1)
+      assert.equals(2, loc.range.start.character)
+      assert.equals("utf-16", loc.encoding)
+      assert.equals("utf-16", location.normalize(loc, loc.provider).encoding)
 
-        assert.is_true(location.is_same_position(oldest, oldest.uri, 0, 0))
-        assert.equals(1, calls)
+      location.resolve(loc)
+      assert.equals(3, loc.range.start.character)
+      assert.is_nil(loc.encoding)
+    end)
 
-        -- Fill the cache up to its limit.
-        for idx = 1, limit - 1 do
-          local loc = nth(idx)
-          assert.is_true(location.is_same_position(loc, loc.uri, 0, 0))
-        end
-        assert.equals(limit, calls)
+    it("resolves a batch reading each unloaded file once", function()
+      local path = tmpdir .. "/batch.txt"
+      vim.fn.writefile({ "é a", "é b", "plain" }, path)
+      local locations = { at(path, 2), at(path, 2), at(path, 2) }
+      locations[2].range = { start = { line = 1, character = 2 }, ["end"] = { line = 1, character = 2 } }
+      location.ranges_to_byte(locations, "utf-16")
 
-        -- Using the oldest entry again makes it the most recently used one.
-        assert.is_true(location.is_same_position(oldest, oldest.uri, 0, 0))
-        assert.equals(limit, calls)
+      location.resolve_all(locations)
 
-        -- One more entry overflows the cache and evicts the least recently used.
-        local newest = nth(limit)
-        assert.is_true(location.is_same_position(newest, newest.uri, 0, 0))
-        assert.equals(limit + 1, calls)
-
-        assert.is_true(location.is_same_position(oldest, oldest.uri, 0, 0))
-        assert.equals(limit + 1, calls)
-        assert.is_true(location.is_same_position(second_oldest, second_oldest.uri, 0, 0))
-        assert.equals(limit + 2, calls)
-      end)
-
-      vim.uv.fs_realpath = original_fs_realpath
-      if not ok then
-        error(err)
+      assert.equals(3, locations[1].range.start.character)
+      assert.same({ line = 1, character = 3 }, locations[2].range.start)
+      for _, loc in ipairs(locations) do
+        assert.is_nil(loc.encoding)
       end
+    end)
+
+    it("returns locations already in bytes unchanged from resolve", function()
+      local loc = at(tmpdir .. "/missing.txt", 2)
+      assert.equals(loc, location.resolve(loc))
+      assert.equals(2, loc.range.start.character)
     end)
   end)
 end)

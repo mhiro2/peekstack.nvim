@@ -1,4 +1,4 @@
-.PHONY: deps deps-plenary fmt lint stylua stylua-check selene test
+.PHONY: deps deps-plenary fmt lint stylua stylua-check selene test bench
 
 CC ?= cc
 NVIM ?= nvim
@@ -24,10 +24,13 @@ stylua-check:
 	stylua --check .
 
 selene:
-	selene ./lua ./plugin ./tests
+	selene ./lua ./plugin ./tests ./bench
 
 test: deps
 	PLENARY_PATH="$(PLENARY_PATH)" \
 		$(NVIM) --headless -u tests/minimal_init.lua \
 		-c "PlenaryBustedDirectory tests { minimal_init = './tests/minimal_init.lua' }" \
 		-c "qa"
+
+bench:
+	$(NVIM) --headless --clean -u NONE -l bench/run.lua

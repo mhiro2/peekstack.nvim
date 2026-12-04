@@ -147,3 +147,15 @@ describe("str.take_width_right", function()
     assert.same({ "cdefghi\txy", 10 }, { str.take_width_right("abcdefghi\txy", 10) })
   end)
 end)
+
+describe("str.width", function()
+  it("counts printable ASCII as one cell per byte", function()
+    assert.equals(11, str.width("path/to.lua"))
+  end)
+
+  it("measures wide, control and tab characters like strdisplaywidth", function()
+    for _, text in ipairs({ "日本語", "a\tb", "x\1y", "é" }) do
+      assert.equals(vim.fn.strdisplaywidth(text), str.width(text))
+    end
+  end)
+end)

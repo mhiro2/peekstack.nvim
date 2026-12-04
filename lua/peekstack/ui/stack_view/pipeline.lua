@@ -124,6 +124,24 @@ local function build_entry_line(popup, prefix, idx, is_focused, ui_path, win_wid
   return prefix .. label, line_hls
 end
 
+---Buffer and row to take a popup's preview line from: the loaded source
+---buffer, or else the popup's own copy of the lines around the location.
+---@param popup PeekstackPopupModel
+---@param source_line integer
+---@return integer? bufnr
+---@return integer row
+local function preview_source(popup, source_line)
+  local source_bufnr = popup.source_bufnr
+  if source_bufnr and vim.api.nvim_buf_is_loaded(source_bufnr) then
+    return source_bufnr, source_line
+  end
+  local row = source_line - (popup.line_offset or 0)
+  if row < 0 then
+    return nil, row
+  end
+  return popup.bufnr, row
+end
+
 ---@param opts PeekstackStackViewPipelineOpts
 ---@return PeekstackStackViewRenderModel
 function M.build(opts)
@@ -191,7 +209,8 @@ function M.build(opts)
       and popup.location.range.start.line
     if source_line then
       local preview_prefix = string.rep(" ", vim.fn.strdisplaywidth(prefix)) .. PREVIEW_LINE_MARKER
-      local preview_item = preview_line(popup.source_bufnr or popup.bufnr, source_line, opts.win_width, preview_prefix)
+      local preview_bufnr, preview_row = preview_source(popup, source_line)
+      local preview_item = preview_line(preview_bufnr, preview_row, opts.win_width, preview_prefix)
       if preview_item then
         table.insert(lines, preview_item.line)
         table.insert(highlights, {

@@ -52,7 +52,7 @@ local function prepare_location(loc, opts)
 
   local normalized = location.normalize(loc, loc.provider)
   if normalized then
-    return normalized
+    return location.resolve(normalized)
   end
 
   notify.warn("Invalid location payload: expected uri/range")
@@ -122,6 +122,11 @@ local function peek_by_provider(provider, opts)
 
   local context = require("peekstack.core.context")
   local ctx = context.current()
+  if ctx.from_popup then
+    -- Providers query the source buffer, which a copy popup may not have
+    -- loaded yet.
+    require("peekstack.core.popup.buffer").ensure_loaded(ctx.source_bufnr)
+  end
   local merged = with_request_origin(vim.tbl_extend("force", opts or {}, { provider = provider }), ctx)
   fn(ctx, function(locations)
     local filtered = locations or {}

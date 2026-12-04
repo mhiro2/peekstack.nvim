@@ -37,12 +37,14 @@ describe("stack.toggle", function()
     assert.is_true(stack.toggle())
     assert.is_true(stack.is_hidden())
 
-    -- Windows should be gone but popups remain in the stack
+    -- Windows stay alive but hidden, and popups remain in the stack
     local s = stack.current_stack()
     assert.equals(2, #s.popups)
     for _, item in ipairs(s.popups) do
-      assert.is_nil(item.winid)
+      assert.is_true(vim.api.nvim_win_is_valid(item.winid))
+      assert.is_true(vim.api.nvim_win_get_config(item.winid).hide)
     end
+    assert.is_nil(stack.find_by_winid(vim.api.nvim_get_current_win()))
   end)
 
   it("restores popup windows on second toggle", function()
@@ -65,7 +67,49 @@ describe("stack.toggle", function()
     for _, item in ipairs(s.popups) do
       assert.is_not_nil(item.winid)
       assert.is_true(vim.api.nvim_win_is_valid(item.winid))
+      assert.is_false(vim.api.nvim_win_get_config(item.winid).hide)
     end
+  end)
+
+  it("reuses the popup windows and buffers across a hide/show cycle", function()
+    local loc = helpers.make_location()
+    local m1 = stack.push(loc)
+    local m2 = stack.push(loc)
+    local before = { { m1.winid, m1.bufnr }, { m2.winid, m2.bufnr } }
+
+    stack.toggle()
+    stack.toggle()
+
+    local s = stack.current_stack()
+    assert.same(before, { { s.popups[1].winid, s.popups[1].bufnr }, { s.popups[2].winid, s.popups[2].bufnr } })
+    assert.equals(m1, s.popups[1])
+    assert.equals(m2, s.popups[2])
+  end)
+
+  it("reopens a popup whose window was closed while hidden", function()
+    local loc = helpers.make_location()
+    stack.push(loc)
+    local m2 = stack.push(loc)
+    stack.toggle()
+
+    -- Closing the hidden window drops the popup like any closed popup.
+    vim.api.nvim_win_close(m2.winid, true)
+    assert.is_nil(stack.find_by_id(m2.id))
+
+    stack.toggle()
+    local s = stack.current_stack()
+    assert.equals(1, #s.popups)
+    assert.is_false(vim.api.nvim_win_get_config(s.popups[1].winid).hide)
+  end)
+
+  it("keeps popups hidden when the layout is recomputed", function()
+    local loc = helpers.make_location()
+    local m1 = stack.push(loc)
+    stack.toggle()
+
+    stack.reflow_all()
+
+    assert.is_true(vim.api.nvim_win_get_config(m1.winid).hide)
   end)
 
   it("preserves popup ids across hide/show cycle", function()
@@ -127,16 +171,15 @@ describe("stack.toggle", function()
     stack.toggle()
     assert.is_true(stack.is_hidden())
 
-    -- reflow_all should skip hidden popups (winid=nil) safely
     assert.has_no.errors(function()
       stack.reflow_all()
     end)
 
-    -- Popups should still be in the stack
+    -- Popups should still be in the stack, still hidden
     local s = stack.current_stack()
     assert.equals(2, #s.popups)
     for _, item in ipairs(s.popups) do
-      assert.is_nil(item.winid)
+      assert.is_true(vim.api.nvim_win_get_config(item.winid).hide)
     end
   end)
 
@@ -162,9 +205,7 @@ describe("stack.toggle", function()
     local m1 = stack.push(loc)
     local m2 = stack.push(loc)
     local first_id, second_id = m1.id, m2.id
-    local old_winids = { m1.winid, m2.winid }
 
-    -- Hide then show (recreates windows, buffers and keymaps)
     stack.toggle()
     stack.toggle()
 
@@ -173,9 +214,6 @@ describe("stack.toggle", function()
     local first, second = s.popups[1], s.popups[2]
     assert.equals(first_id, first.id)
     assert.equals(second_id, second.id)
-    for _, old in ipairs(old_winids) do
-      assert.is_false(vim.api.nvim_win_is_valid(old))
-    end
     assert.equals(first_id, vim.b[first.bufnr].peekstack_popup_id)
 
     -- Press the configured close key in the first (non-top) popup.
@@ -200,5 +238,29 @@ describe("stack.toggle", function()
     local history_after = #stack.history_list()
 
     assert.equals(history_before, history_after)
+  end)
+
+  it("removes a source popup's diagnostic decorations while hidden", function()
+    local path = vim.fn.tempname() .. ".txt"
+    vim.fn.writefile({ "alpha", "beta" }, path)
+    local model = stack.push({
+      uri = vim.uri_from_fname(path),
+      range = { start = { line = 1, character = 0 }, ["end"] = { line = 1, character = 4 } },
+      provider = "diagnostics.under_cursor",
+      text = "broken",
+      kind = vim.diagnostic.severity.ERROR,
+    }, { buffer_mode = "source" })
+    local ns = vim.api.nvim_create_namespace("peekstack_diagnostics")
+    local function marks()
+      return #vim.api.nvim_buf_get_extmarks(model.bufnr, ns, 0, -1, {})
+    end
+    assert.is_true(marks() > 0)
+
+    stack.toggle()
+    assert.equals(0, marks())
+
+    stack.toggle()
+    assert.is_true(marks() > 0)
+    vim.fn.delete(path)
   end)
 end)

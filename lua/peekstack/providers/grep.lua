@@ -68,6 +68,11 @@ local function parse_rg_line(line, cwd)
   if #candidates == 0 then
     return nil, nil, nil, nil
   end
+  if #candidates == 1 then
+    -- Only a path containing ":<n>:<n>:" is ambiguous; nothing to check.
+    local candidate = candidates[1]
+    return resolve_path(candidate.path, cwd), candidate.lnum, candidate.col, candidate.text
+  end
 
   for i = #candidates, 1, -1 do
     local candidate = candidates[i]
@@ -88,10 +93,16 @@ end
 ---@return PeekstackLocation[]
 local function parse_rg_output(output, cwd)
   local items = {}
+  ---@type table<string, string>
+  local uris = {}
   for _, line in ipairs(vim.split(output, "\n", { trimempty = true })) do
     local path, lnum, col, text = parse_rg_line(line, cwd)
     if path and lnum and col then
-      local uri = fs.fname_to_uri(path)
+      local uri = uris[path]
+      if not uri then
+        uri = fs.fname_to_uri(path)
+        uris[path] = uri
+      end
       local loc = location.normalize({
         uri = uri,
         range = {

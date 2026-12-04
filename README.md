@@ -254,7 +254,13 @@ Configure via `require("peekstack").setup({ ... })`.
     },
   },
   providers = {
-    lsp = { enable = true },
+    lsp = {
+      enable = true,
+      timeout_ms = 1500, -- give up on clients that have not answered by then
+      settle_ms = 100, -- once a client answered, wait this long for the others (0 waits for all)
+      cache_ttl_ms = 30000, -- reuse results until text changes or this expires (0 disables)
+      prefetch = {}, -- e.g. { "lsp.definition" }: request on CursorHold so peeks open instantly
+    },
     diagnostics = { enable = true },
     file = { enable = true },
     marks = {
@@ -447,6 +453,13 @@ A copy popup is a snapshot taken when it opens (up to 500 lines around the targe
 and does not follow later changes to the file. Edits made in it with `ui.popup.editable = true`
 stay in the popup: they are never written to the file and are dropped when it closes, so history,
 sessions and promote reopen the file itself.
+
+A copy of a file that is not open in Neovim is read straight from disk, without loading it as a
+buffer, so peeking does not run its `BufRead`/`FileType` autocmds or attach language servers to it.
+The file is loaded once the cursor rests in the popup (`CursorHold`) or a peek is made from it.
+Files Neovim would decode differently (another encoding, binary data, a `BufReadCmd` reader, a
+filetype only a buffer detects, `'fileencodings'` or `'fileformats'` it cannot follow) are loaded
+as before. A peek made while the file's language server is still starting waits for it.
 
 A source popup edits the real buffer, so `:w` saves the file. Closing the popup keeps the buffer
 loaded with any unsaved changes; `confirm_on_close` asks before the close key closes a modified

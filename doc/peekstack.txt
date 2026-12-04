@@ -109,7 +109,13 @@ With options:
       },
     },
     providers = {
-      lsp = { enable = true },
+      lsp = {
+        enable = true,
+        timeout_ms = 1500,
+        settle_ms = 100,
+        cache_ttl_ms = 30000,
+        prefetch = {},
+      },
       diagnostics = { enable = true },
       file = { enable = true },
       marks = {
@@ -309,10 +315,10 @@ Commands are created by the first `setup()` call
 
 :PeekstackToggle                                    *:PeekstackToggle*
     Temporarily hide or show all popups in the current stack. When hidden,
-    popup windows are closed but the stack state is preserved. Toggling
-    again recreates the windows in their original layout. Pushing,
-    focusing or restoring a popup while hidden automatically restores
-    visibility.
+    popup windows stay open but are not displayed, so their contents,
+    cursor positions and the stack state are preserved. Toggling again
+    shows them in their original layout. Pushing, focusing or restoring a
+    popup while hidden automatically restores visibility.
 
 :PeekstackZoom                                      *:PeekstackZoom*
     Toggle zoom on the top popup. When zoomed, the popup fills the entire
@@ -341,6 +347,31 @@ LSP:
     lsp.type_definition
     lsp.declaration
     lsp.symbols_document
+
+    Every attached client that supports the request is asked.
+    `providers.lsp.timeout_ms` is the longest wait; clients that have not
+    answered by then are skipped with a warning. Once one client returned
+    locations, the others get `providers.lsp.settle_ms` more before the
+    results open; `0` waits for every client up to the timeout.
+
+    Complete results without errors are cached for
+    `providers.lsp.cache_ttl_ms`, keyed by buffer, cursor position and
+    clients, so peeking the same symbol again opens at once. Any text
+    change, write, file reload or rename, focus gain or LSP attach/detach
+    clears the cache; `0` disables it. A request made while the same one is
+    in flight waits for it instead of asking again. The settle window never
+    extends past the timeout.
+
+    `providers.lsp.prefetch` lists LSP providers to request in the
+    background on |CursorHold|, so a peek at the cursor opens from the
+    cache without waiting for the server. It is empty by default because
+    every pause of the cursor then sends a request; |'updatetime'| sets how
+    long the cursor has to rest first.
+>lua
+    providers = {
+      lsp = { prefetch = { "lsp.definition" } },
+    }
+<
 
 Diagnostics:
     diagnostics.under_cursor   diagnostics at the cursor line (message shown above the preview)
@@ -600,6 +631,17 @@ target in large files) and does not follow later changes to the file.
 Edits made in it with `ui.popup.editable = true` stay in the popup: they are
 never written to the file and are dropped when it closes, so history,
 sessions and promote reopen the file itself.
+
+A copy of a file that is not open in Neovim is read straight from disk,
+without loading it as a buffer, so peeking does not run its |BufRead| or
+|FileType| autocmds or attach language servers to it. The file is loaded
+once the cursor rests in the popup (|CursorHold|) or a peek is made from
+it. Files Neovim would
+decode differently (another encoding, binary data, a |BufReadCmd| reader,
+a filetype only a loaded buffer can detect, 'fileencodings' or
+'fileformats' it cannot follow) are loaded as before. A peek made while
+the file's language server is still starting waits for it, up to
+`providers.lsp.timeout_ms`.
 
 A source popup edits the real buffer, so `:w` saves the file. Closing the
 popup keeps the buffer loaded with any unsaved changes; `confirm_on_close`

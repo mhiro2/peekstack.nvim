@@ -27,9 +27,6 @@ end
 
 ---@param winid integer
 function M.handle_win_closed(winid)
-  if state.suppress_win_events then
-    return
-  end
   if state.stack_view_wins[winid] then
     state.stack_view_wins[winid] = nil
     return
@@ -50,9 +47,6 @@ end
 
 ---@param bufnr integer
 function M.handle_buf_wipeout(bufnr)
-  if state.suppress_win_events then
-    return
-  end
   remove_matching(function(item)
     if item.bufnr ~= bufnr then
       return false

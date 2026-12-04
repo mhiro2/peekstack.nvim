@@ -762,6 +762,32 @@ describe("config", function()
       assert.equals(config.defaults.providers.marks.enable, cfg.providers.marks.enable)
     end)
 
+    it("falls back on invalid lsp request timings", function()
+      local cfg = config.setup({
+        providers = {
+          lsp = { timeout_ms = 0, settle_ms = -1, cache_ttl_ms = 1.5 },
+        },
+      })
+      assert.is_true(has_message("providers.lsp.timeout_ms"))
+      assert.is_true(has_message("providers.lsp.settle_ms"))
+      assert.is_true(has_message("providers.lsp.cache_ttl_ms"))
+      assert.equals(config.defaults.providers.lsp.timeout_ms, cfg.providers.lsp.timeout_ms)
+      assert.equals(config.defaults.providers.lsp.settle_ms, cfg.providers.lsp.settle_ms)
+      assert.equals(config.defaults.providers.lsp.cache_ttl_ms, cfg.providers.lsp.cache_ttl_ms)
+    end)
+
+    it("keeps only known providers in lsp.prefetch", function()
+      local cfg = config.setup({
+        providers = { lsp = { prefetch = { "lsp.definition", "grep.search" } } },
+      })
+      assert.is_true(has_message("providers.lsp.prefetch contains unknown providers: grep.search"))
+      assert.same({ "lsp.definition" }, cfg.providers.lsp.prefetch)
+
+      cfg = config.setup({ providers = { lsp = { prefetch = "lsp.definition" } } })
+      assert.is_true(has_message("providers.lsp.prefetch must be a list"))
+      assert.same({}, cfg.providers.lsp.prefetch)
+    end)
+
     it("falls back on invalid persist.enabled", function()
       local cfg = config.setup({
         persist = {

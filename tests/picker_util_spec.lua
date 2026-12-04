@@ -90,4 +90,44 @@ describe("peekstack.util.picker", function()
       { "sample.lua", "FileHl" },
     }, chunks)
   end)
+
+  it("gives external pickers byte columns for results still in LSP columns", function()
+    local path = vim.fn.tempname() .. ".txt"
+    vim.fn.writefile({ "éfoo" }, path)
+    local loc = {
+      uri = vim.uri_from_fname(path),
+      range = { start = { line = 0, character = 1 }, ["end"] = { line = 0, character = 1 } },
+      encoding = "utf-16",
+    }
+
+    local items = picker_util.build_external_items({ loc }, 0)
+
+    assert.equals(3, items[1].col)
+    assert.is_nil(loc.encoding)
+    vim.fn.delete(path)
+  end)
+
+  it("looks up each directory's repository once per list", function()
+    config.setup({ ui = { path = { base = "repo", max_width = 200 } } })
+    local fs = require("peekstack.util.fs")
+    local original_repo_root = fs.repo_root
+    local lookups = 0
+    fs.repo_root = function(start)
+      lookups = lookups + 1
+      return original_repo_root(start)
+    end
+
+    local locations = {}
+    for i = 1, 20 do
+      locations[i] = {
+        uri = string.format("file:///tmp/peekstack-picker/%s.lua", i % 2 == 0 and "a/one" or "b/two"),
+        range = { start = { line = i, character = 0 }, ["end"] = { line = i, character = 0 } },
+      }
+    end
+    local ok, err = pcall(picker_util.build_items, locations, 0)
+    fs.repo_root = original_repo_root
+    assert(ok, err)
+
+    assert.equals(2, lookups)
+  end)
 end)

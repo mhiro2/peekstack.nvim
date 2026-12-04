@@ -577,6 +577,25 @@ describe("peekstack.ui.stack_view.render", function()
     assert.is_true(preview_line:find("│ local value = 42", 1, true) ~= nil)
   end)
 
+  it("takes the preview line from the popup copy while the source is not loaded", function()
+    local copy_bufnr = new_source_buffer({ "local skipped", "local value = 42" }, "lua")
+    local unloaded = track_buffer(vim.fn.bufadd(vim.fn.tempname() .. ".lua"))
+    local model = build_model({
+      items = {
+        popup(1, {
+          title = "Alpha",
+          source_bufnr = unloaded,
+          bufnr = copy_bufnr,
+          line_offset = 10,
+          location = location_for("/tmp/alpha.lua", 11, 0),
+        }),
+      },
+      focused_id = 1,
+    })
+
+    assert.is_true(model.lines[3]:find("│ local value = 42", 1, true) ~= nil)
+  end)
+
   it("does not crash when the source buffer is invalid for preview rendering", function()
     assert.has_no.errors(function()
       build_model({
