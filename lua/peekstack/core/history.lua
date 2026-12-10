@@ -66,8 +66,10 @@ local function popup_exists_in_stack(stack, popup_id)
   return false
 end
 
----Resolve the parent of a restored entry: follow the id the parent got when
----it was restored itself, and keep it only while that popup is in the stack.
+---Resolve the parent of a restored entry: follow the ids the parent got each
+---time it was restored itself, and keep it only while that popup is in the
+---stack. Restored ids are always newer than the ids they replace, so the
+---chain ends.
 ---@param stack PeekstackStackModel
 ---@param entry PeekstackHistoryEntry
 ---@return integer?
@@ -76,8 +78,9 @@ local function resolve_parent_id(stack, entry)
   if not parent_id then
     return nil
   end
-  if stack._id_remap and stack._id_remap[parent_id] then
-    parent_id = stack._id_remap[parent_id]
+  local remap = stack._id_remap or {}
+  while remap[parent_id] do
+    parent_id = remap[parent_id]
   end
   if popup_exists_in_stack(stack, parent_id) then
     return parent_id
@@ -117,6 +120,9 @@ local function open_entry(stack, entry, parent_popup_id)
     return nil
   end
   model.pinned = entry.pinned or false
+  -- A restored popup takes focus, so a zoomed popup would cover it. Callers
+  -- re-layout after a successful open, which returns it to its normal size.
+  stack.zoomed_id = nil
 
   local restore_position = config.get().ui.popup.history.restore_position or "top"
   if restore_position == "original" and entry.restore_index then

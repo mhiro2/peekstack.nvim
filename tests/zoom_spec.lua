@@ -86,6 +86,55 @@ describe("stack.toggle_zoom", function()
     assert.is_false(stack.is_zoomed())
   end)
 
+  it("clears zoom so a popup restored from history is not covered", function()
+    local loc = helpers.make_location()
+    local m1 = stack.push(loc)
+    local m2 = stack.push(loc)
+    stack.close(m2.id)
+    vim.api.nvim_set_current_win(m1.winid)
+
+    stack.toggle_zoom()
+    assert.is_true(stack.is_zoomed())
+
+    local restored = stack.restore_last()
+    assert.is_not_nil(restored)
+    assert.is_false(stack.is_zoomed())
+
+    local restored_cfg = vim.api.nvim_win_get_config(restored.winid)
+    local other_cfg = vim.api.nvim_win_get_config(m1.winid)
+    assert.is_true(restored_cfg.zindex > other_cfg.zindex)
+    assert.is_true(other_cfg.width < vim.o.columns - 2)
+  end)
+
+  it("clears zoom when restoring all closed popups", function()
+    local loc = helpers.make_location()
+    local m1 = stack.push(loc)
+    local m2 = stack.push(loc)
+    stack.close(m2.id)
+    vim.api.nvim_set_current_win(m1.winid)
+
+    stack.toggle_zoom()
+    assert.is_true(stack.is_zoomed())
+
+    assert.equals(1, #stack.restore_all())
+    assert.is_false(stack.is_zoomed())
+  end)
+
+  it("keeps zoom when restoring from history fails", function()
+    local loc = helpers.make_location()
+    stack.push(loc)
+    stack.toggle_zoom()
+    assert.is_true(stack.is_zoomed())
+
+    stack.current_stack().history = {
+      { location = { uri = nil }, title = "broken", buffer_mode = "copy" },
+    }
+    assert.is_nil(stack.restore_last())
+    assert.is_true(stack.is_zoomed())
+    assert.equals(0, #stack.restore_all())
+    assert.is_true(stack.is_zoomed())
+  end)
+
   it("clears zoom when hiding via toggle visibility", function()
     local loc = helpers.make_location()
     stack.push(loc)

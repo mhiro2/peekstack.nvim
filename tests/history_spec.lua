@@ -223,6 +223,33 @@ describe("stack history", function()
     stack.close(restored_parent.id)
   end)
 
+  it("restore_last follows the parent through repeated restores", function()
+    local loc = helpers.make_location()
+    local parent = stack.push(loc)
+    assert.is_not_nil(parent)
+    vim.api.nvim_set_current_win(parent.winid)
+    local child = stack.push(loc)
+    assert.is_not_nil(child)
+
+    stack.close(child.id)
+    stack.close(parent.id)
+
+    -- Restore and close the parent again so its id changes twice.
+    local first = stack.restore_last()
+    assert.is_not_nil(first)
+    stack.close(first.id)
+    local second = stack.restore_last()
+    assert.is_not_nil(second)
+    assert.is_not.equals(first.id, second.id)
+
+    local restored_child = stack.restore_last()
+    assert.is_not_nil(restored_child)
+    assert.equals(second.id, restored_child.parent_popup_id)
+
+    stack.close(restored_child.id)
+    stack.close(second.id)
+  end)
+
   it("restore_last drops orphaned parent_popup_id", function()
     local loc = helpers.make_location()
     local parent = stack.push(loc)
