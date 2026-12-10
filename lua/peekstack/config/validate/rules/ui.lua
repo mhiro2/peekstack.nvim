@@ -310,10 +310,7 @@ local function validate_title(ui, defaults)
   if title.icons ~= nil and type(title.icons) ~= "table" then
     notify.warn("ui.title.icons must be a table, got " .. type(title.icons) .. ". Falling back to defaults")
     title.icons = vim.deepcopy(defaults.icons)
-    return
-  end
-
-  if type(title.icons) == "table" then
+  elseif type(title.icons) == "table" then
     local icons = title.icons
     shared.apply_rules(icons, "ui.title.icons", defaults.icons, TITLE_ICON_RULES)
     if icons.map ~= nil and type(icons.map) ~= "table" then

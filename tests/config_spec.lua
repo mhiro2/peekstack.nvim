@@ -565,6 +565,17 @@ describe("config", function()
       assert.is_true(cfg.ui.title.icons.enabled)
     end)
 
+    it("keeps validating ui.title.context after falling back on ui.title.icons", function()
+      local cfg = config.setup({
+        ui = { title = { icons = false, context = true } },
+      })
+      assert.is_true(has_message("ui.title.icons must be a table"))
+      assert.is_true(has_message("ui.title.context"))
+      assert.equals("table", type(cfg.ui.title.icons))
+      assert.equals("table", type(cfg.ui.title.context))
+      assert.same(config.defaults.ui.title.context, cfg.ui.title.context)
+    end)
+
     it("falls back when ui.title.icons.map is not a table", function()
       local cfg = config.setup({
         ui = { title = { icons = { enabled = true, map = "invalid" } } },
