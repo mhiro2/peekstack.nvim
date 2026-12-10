@@ -144,9 +144,11 @@ function M.build_title(location, view)
   local line = (location.range.start.line or 0) + 1
   local context = get_treesitter_context(location, ui, view)
 
+  -- Only diagnostics carry a severity in `kind`; symbol providers put an LSP
+  -- SymbolKind there, whose low values would read as Error/Warn/Info/Hint.
   local kind = ""
   local kind_hl = nil
-  if type(location.kind) == "number" then
+  if is_diagnostic and type(location.kind) == "number" then
     kind = severity_labels[location.kind] or ""
     kind_hl = severity_hl_groups[location.kind]
   end

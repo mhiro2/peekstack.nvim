@@ -63,8 +63,7 @@ function M.rename_by_id(id, title, winid)
   local stack = state.ensure_stack(winid)
   for _, item in ipairs(stack.popups) do
     if item.id == id then
-      item.title = title
-      item.title_chunks = nil
+      require("peekstack.core.popup").set_title(item, title)
       return true
     end
   end

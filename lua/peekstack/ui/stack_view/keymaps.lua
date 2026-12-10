@@ -9,7 +9,7 @@ local M = {}
 
 ---@class PeekstackStackViewKeymapDeps
 ---@field render fun(s: PeekstackStackViewState)
----@field toggle fun()
+---@field close fun(s: PeekstackStackViewState)
 ---@field is_open fun(s: PeekstackStackViewState): boolean
 ---@field focus_stack_view fun(s: PeekstackStackViewState)
 
@@ -225,8 +225,10 @@ local function toggle_help(s, deps)
           return
         end
         M.close_help(s, { refocus = false }, deps)
+        -- Close this panel itself: leaving the help may have switched tabs,
+        -- and acting on the current tab would open a panel there instead.
         if deps.is_open(s) and vim.api.nvim_get_current_win() ~= s.winid then
-          deps.toggle()
+          deps.close(s)
         end
       end)
     end,
@@ -486,7 +488,7 @@ local function build_specs(s, deps)
     {
       lhs = "q",
       rhs = function()
-        deps.toggle()
+        deps.close(s)
       end,
     },
   }

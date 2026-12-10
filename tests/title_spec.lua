@@ -265,4 +265,46 @@ describe("peekstack.ui.render", function()
     popup.close(model)
     vim.fn.delete(tmpfile)
   end)
+
+  describe("severity label", function()
+    local tmpfile
+    before_each(function()
+      tmpfile = vim.fn.tempname() .. ".lua"
+      vim.fn.writefile({ "line1" }, tmpfile)
+    end)
+
+    after_each(function()
+      vim.fn.delete(tmpfile)
+    end)
+
+    local function title_for(provider, kind)
+      local model = popup.create({
+        uri = vim.uri_from_fname(tmpfile),
+        range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 4 } },
+        provider = provider,
+        kind = kind,
+        text = "message",
+      })
+      assert.is_not_nil(model)
+      return model.title, model.win_opts.title
+    end
+
+    it("shows the severity of a diagnostic", function()
+      local title = title_for("diagnostics.in_buffer", vim.diagnostic.severity.WARN)
+      assert.truthy(title:find("[Warn]", 1, true))
+    end)
+
+    it("does not read a document symbol kind as a severity", function()
+      for kind = 1, 4 do
+        local title, chunks = title_for("lsp.symbols_document", kind)
+        assert.falsy(title:find("[Error]", 1, true))
+        assert.falsy(title:find("[Warn]", 1, true))
+        assert.falsy(title:find("[Info]", 1, true))
+        assert.falsy(title:find("[Hint]", 1, true))
+        for _, chunk in ipairs(chunks) do
+          assert.falsy(type(chunk[2]) == "string" and chunk[2]:find("^PeekstackTitleKind"))
+        end
+      end
+    end)
+  end)
 end)

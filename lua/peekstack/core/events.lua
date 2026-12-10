@@ -87,10 +87,16 @@ function M.setup()
       keymaps.activate_source_popup(winid)
       if is_floating_window(winid) then
         stack.touch(winid)
-        local layout = require("peekstack.core.layout")
-        local s, _ = stack.find_by_winid(winid)
-        if s then
-          layout.update_focus_zindex(s, winid)
+        local s, model = stack.find_by_winid(winid)
+        if s and model and not model.ephemeral then
+          require("peekstack.core.layout").update_focus_zindex(s, winid)
+          -- Keep the focus model in step with focus changes made outside
+          -- peekstack (mouse, <C-w> motions), so hide/show and the stack
+          -- view follow the popup the user is actually in.
+          if s.focused_id ~= model.id then
+            s.focused_id = model.id
+            require("peekstack.ui.stack_view").refresh_all()
+          end
         end
       end
     end,

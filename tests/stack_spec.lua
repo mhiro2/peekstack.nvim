@@ -641,3 +641,41 @@ describe("stack.focused_id", function()
     assert.is_nil(stack.focused_id())
   end)
 end)
+
+describe("stack.rename_by_id", function()
+  before_each(function()
+    reset_stack()
+    config.setup({})
+  end)
+
+  after_each(function()
+    reset_stack()
+  end)
+
+  ---@param winid integer
+  ---@return string
+  local function window_title(winid)
+    local title = vim.api.nvim_win_get_config(winid).title
+    if type(title) ~= "table" then
+      return title or ""
+    end
+    local parts = {}
+    for _, chunk in ipairs(title) do
+      table.insert(parts, chunk[1])
+    end
+    return table.concat(parts)
+  end
+
+  it("retitles the open popup window and keeps the title through a re-layout", function()
+    local model = stack.push(helpers.make_location())
+    assert.is_not_nil(model)
+
+    assert.is_true(stack.rename_by_id(model.id, "Renamed"))
+    assert.equals("Renamed", model.title)
+    assert.is_nil(model.title_chunks)
+    assert.equals("Renamed", window_title(model.winid))
+
+    require("peekstack.core.layout").reflow(stack.current_stack())
+    assert.equals("Renamed", window_title(model.winid))
+  end)
+end)
