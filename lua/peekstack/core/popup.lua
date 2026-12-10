@@ -93,6 +93,28 @@ local function shows_own_buffer(popup)
     and vim.api.nvim_win_get_buf(popup.winid) == popup.bufnr
 end
 
+---Set the title of a popup on its model and its window. Layout re-applies
+---`win_opts`, so the title is kept there as well.
+---@param popup PeekstackPopupModel
+---@param title string|PeekstackTitleChunk[]|nil
+function M.set_title(popup, title)
+  if type(title) == "table" then
+    popup.title_chunks = title
+    popup.title = render.title_text(title)
+  else
+    popup.title_chunks = nil
+    popup.title = title
+  end
+  local title_pos = title and "center" or nil
+  if popup.win_opts then
+    popup.win_opts.title = title
+    popup.win_opts.title_pos = title_pos
+  end
+  if popup.winid and vim.api.nvim_win_is_valid(popup.winid) then
+    pcall(vim.api.nvim_win_set_config, popup.winid, { title = title or "", title_pos = title_pos })
+  end
+end
+
 ---Point a retargeted popup at the cursor of its window and retitle it.
 ---@param popup PeekstackPopupModel
 local function relocate(popup)
@@ -106,17 +128,7 @@ local function relocate(popup)
 
   -- A title without chunks was set by the user; keep it.
   if popup.title_chunks then
-    local title_chunks = render.build_title(popup.location)
-    popup.title_chunks = title_chunks
-    popup.title = title_chunks and render.title_text(title_chunks) or nil
-    if popup.win_opts then
-      popup.win_opts.title = title_chunks
-      popup.win_opts.title_pos = title_chunks and "center" or nil
-    end
-    pcall(vim.api.nvim_win_set_config, popup.winid, {
-      title = title_chunks or "",
-      title_pos = title_chunks and "center" or nil,
-    })
+    M.set_title(popup, render.build_title(popup.location))
   end
 end
 
