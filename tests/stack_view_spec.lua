@@ -450,4 +450,29 @@ describe("peekstack.ui.stack_view", function()
 
     assert.is_nil(help_context())
   end)
+
+  it("closes its own panel without opening one in a tab entered from the help", function()
+    stack_view.open()
+    local context = stack_view_context()
+    assert.is_not_nil(context)
+    local origin_tab = vim.api.nvim_get_current_tabpage()
+
+    vim.api.nvim_set_current_win(context.winid)
+    vim.api.nvim_feedkeys("?", "mx", false)
+    vim.wait(50, function()
+      return help_context() ~= nil
+    end)
+    assert.is_not_nil(help_context())
+
+    vim.cmd("tabnew")
+    local new_tab = vim.api.nvim_get_current_tabpage()
+    vim.wait(50, function()
+      return not vim.api.nvim_win_is_valid(context.winid)
+    end)
+
+    assert.is_false(vim.api.nvim_win_is_valid(context.winid))
+    assert.is_nil(stack_view_context(origin_tab))
+    assert.is_nil(stack_view_context(new_tab))
+    assert.equals(new_tab, vim.api.nvim_get_current_tabpage())
+  end)
 end)

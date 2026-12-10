@@ -10,12 +10,14 @@ local function render_state(s)
   renderer.render(s, window.is_ready)
 end
 
+local close_stack_view
+
 ---@return PeekstackStackViewKeymapDeps
 local function keymap_deps()
   return {
     render = render_state,
-    toggle = function()
-      M.toggle()
+    close = function(s)
+      close_stack_view(s)
     end,
     is_open = function(s)
       return window.is_open(s)
@@ -28,7 +30,7 @@ end
 
 ---@param s PeekstackStackViewState
 ---@param opts? { refocus: boolean }
-local function close_stack_view(s, opts)
+function close_stack_view(s, opts)
   keymaps.close_help(s, opts, keymap_deps())
   window.close(s)
 end
